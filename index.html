@@ -117,6 +117,17 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 .lnname{transform:translate(-50%,-50%)}
 .aim.leaflet-container,.aim .leaflet-interactive{cursor:crosshair}
 .h3{font-size:13px;font-weight:700;margin:14px 0 2px}
+.wind{border:1px solid var(--rule);background:var(--panel-2);border-radius:12px;padding:12px;margin-top:10px}
+.windtop{display:flex;gap:12px;align-items:center}
+.windarrow{width:46px;height:46px;flex:none;border-radius:50%;background:var(--panel);border:1px solid var(--rule);display:grid;place-items:center}
+.windarrow svg{width:26px;height:26px;fill:var(--pick)}
+.windbig{font-size:16px;font-weight:700;line-height:1.25}
+.windsub{color:var(--ink-2);font-size:13px;margin-top:2px}
+.hours{display:flex;gap:6px;overflow-x:auto;margin-top:10px;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+.hr{flex:none;min-width:56px;border:1px solid var(--rule);background:var(--panel);border-radius:10px;padding:6px 8px;text-align:center;font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.hr[aria-pressed="true"]{border-color:var(--pick);box-shadow:inset 0 0 0 1px var(--pick);color:var(--ink)}
+.hr svg{width:14px;height:14px;fill:currentColor;display:block;margin:3px auto}
+.hr b{display:block;font-size:13px;color:var(--ink)}
 .dock{position:absolute;z-index:1000;left:0;right:0;bottom:calc(26px + var(--sab));display:flex;flex-direction:column;align-items:center;gap:8px;
   padding:0 max(12px,var(--sar)) 0 max(12px,var(--sal));pointer-events:none}
 .dock>.pill,.dock>.bar{position:static;transform:none;max-width:100%;pointer-events:auto}
@@ -634,7 +645,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 7';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 8';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
@@ -739,7 +750,48 @@ function drawMark(m){
   for(const l of ls) l.addTo(map);
   markLayers.set(m.id, ls);
 }
-function endEdit(){ if(!editing) return; const m = editing; editing = null; editSub = null; if(marks.includes(m)) drawMark(m); }
+function endEdit(){ if(!editing) return; const m = editing; editing = null; editSub = null; windGroup.clearLayers(); if(marks.includes(m)) drawMark(m); }
+
+/* ---------- wind at a mark: forecast from Open-Meteo ---------- */
+const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+const compass = d => COMPASS[Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+const arrowSvg = deg => '<svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(' + (Math.round(Number(deg)) || 0) + 'deg)"><path d="M12 2l6 9h-4v11h-4V11H6z"/></svg>';
+const windCache = new Map();
+async function getWind(lat, lng){
+  const key = lat.toFixed(2) + ',' + lng.toFixed(2), hit = windCache.get(key);
+  if(hit && Date.now() - hit.t < 600000) return hit.v;
+  const qs = new URLSearchParams({latitude:lat.toFixed(4), longitude:lng.toFixed(4), current:'temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m',
+    hourly:'wind_speed_10m,wind_direction_10m,wind_gusts_10m', wind_speed_unit:'mph', temperature_unit:'fahrenheit', timezone:'auto', forecast_days:'2'});
+  const j = await fetchJSON('https://api.open-meteo.com/v1/forecast?' + qs);
+  const num = v => typeof v === 'number' && isFinite(v) ? v : null;
+  const c = j.current || {}, hh = j.hourly || {}, steps = [];
+  if(num(c.wind_speed_10m) === null || num(c.wind_direction_10m) === null) throw new Error('no wind in the reply');
+  steps.push({label:'Now', from:c.wind_direction_10m, mph:c.wind_speed_10m, gust:num(c.wind_gusts_10m), temp:num(c.temperature_2m)});
+  const times = Array.isArray(hh.time) ? hh.time : [], nowStr = String(c.time || '');
+  for(let i = 0; i < times.length && steps.length < 13; i++){
+    if(typeof times[i] !== 'string' || !(times[i] > nowStr)) continue;
+    const from = num((hh.wind_direction_10m || [])[i]), mph = num((hh.wind_speed_10m || [])[i]); if(from === null || mph === null) continue;
+    const hr = +times[i].slice(11, 13);
+    steps.push({label:(hr % 12 || 12) + (hr < 12 ? ' AM' : ' PM'), from, mph, gust:num((hh.wind_gusts_10m || [])[i]), temp:null});
+  }
+  windCache.set(key, {t:Date.now(), v:steps});
+  return steps;
+}
+const windGroup = L.layerGroup().addTo(map);
+function offsetPt(p, bearing, dist){
+  const b = bearing * Math.PI / 180;
+  return [p[0] + dist * Math.cos(b) / 110574, p[1] + dist * Math.sin(b) / (111320 * Math.cos(p[0] * Math.PI / 180))];
+}
+/* Shaded cone from the mark toward where the wind is going, with an arrow down the middle. */
+function drawWindCone(p, step){
+  windGroup.clearLayers(); if(!step || step.mph < 1) return;
+  const to = (step.from + 180) % 360, len = 300, o = {renderer:markSvg, pane:'marks', interactive:false};
+  const cone = [p]; for(let a = -20; a <= 20; a += 5) cone.push(offsetPt(p, to + a, len));
+  windGroup.addLayer(L.polygon(cone, Object.assign({color:'#38e1ff', weight:1, opacity:0.9, fillColor:'#38e1ff', fillOpacity:0.28}, o)));
+  const tip = offsetPt(p, to, len * 0.82);
+  windGroup.addLayer(L.polyline([p, tip], Object.assign({color:'#fff', weight:3}, o)));
+  windGroup.addLayer(L.polyline([offsetPt(tip, to + 150, 45), tip, offsetPt(tip, to - 150, 45)], Object.assign({color:'#fff', weight:3}, o)));
+}
 
 /* tools: drop a mark, draw a line */
 let draft = [];
@@ -789,7 +841,9 @@ document.addEventListener('keydown', e => { if(e.key === 'Escape' && mode) setMo
 function editMark(m, isNew){
   closeSheet(); editing = m; drawMark(m);
   const isPt = m.type === 'pt';
+  let windSteps = null, windIdx = 0;
   const sub = () => {
+    if(isPt && windSteps) drawWindCone(m.pts[0], windSteps[windIdx]);
     $('shTitle').textContent = (isNew ? 'New ' : '') + (isPt ? 'mark' : m.closed ? 'area' : 'line');
     $('shTitle').style.textTransform = 'capitalize';
     $('shSub').textContent = isPt ? m.pts[0][0].toFixed(5) + ', ' + m.pts[0][1].toFixed(5) : markMeasure(m);
@@ -806,6 +860,30 @@ function editMark(m, isNew){
     const say = () => { txt.textContent = m.closed ? 'Closed shape: ' + fmtAcres(m.pts) : 'Close the shape to get acres (' + fmtAcres(m.pts) + ')'; };
     cb.addEventListener('change', () => { m.closed = cb.checked; say(); changed(); });
     say(); lab.append(cb, txt); f.append(lab);
+  }
+  if(isPt){
+    const card = el('div', 'wind'); card.id = 'windCard'; card.append(el('div', 'windsub', 'Checking the wind…')); f.append(card);
+    const paintWind = () => {
+      const s = windSteps[windIdx], to = (s.from + 180) % 360; card.textContent = '';
+      const top = el('div', 'windtop'), ar = el('div', 'windarrow'), txt = el('div'); txt.style.minWidth = '0';
+      ar.innerHTML = arrowSvg(to);
+      txt.append(el('div', 'windbig', s.mph < 1 ? 'Calm, no steady direction' : 'Your wind blows toward the ' + compass(to) + ' at ' + Math.round(s.mph) + ' mph'),
+        el('div', 'windsub', (s.label === 'Now' ? 'Now' : 'At ' + s.label) + ' · out of the ' + compass(s.from) + (s.gust !== null ? ' · gusts ' + Math.round(s.gust) + ' mph' : '') + (s.temp !== null ? ' · ' + Math.round(s.temp) + '°F' : '')));
+      top.append(ar, txt); card.append(top);
+      const row = el('div', 'hours');
+      windSteps.forEach((hstep, i) => {
+        const b = el('button', 'hr'), a = el('span'); b.type = 'button'; b.setAttribute('aria-pressed', String(i === windIdx));
+        b.setAttribute('aria-label', hstep.label + ', toward the ' + compass((hstep.from + 180) % 360) + ' at ' + Math.round(hstep.mph) + ' miles per hour');
+        a.innerHTML = arrowSvg((hstep.from + 180) % 360);
+        b.append(el('span', '', hstep.label), a, el('b', '', Math.round(hstep.mph) + ' mph'));
+        b.addEventListener('click', () => { windIdx = i; const x = row.scrollLeft; paintWind(); card.querySelector('.hours').scrollLeft = x; });
+        row.append(b);
+      });
+      card.append(row, el('p', 'fine', 'The shaded cone on the map is where your scent carries. Arrows point the way the wind is going, with north up. This is forecast wind for open ground from Open-Meteo, so hills and timber can turn it at the stand.'));
+      drawWindCone(m.pts[0], s);
+    };
+    getWind(m.pts[0][0], m.pts[0][1]).then(steps => { if(editing !== m) return; windSteps = steps; windIdx = 0; paintWind(); },
+      () => { if(editing !== m) return; card.textContent = ''; card.append(el('div', 'windsub', 'Could not reach the weather service. Close this mark and open it again to retry.')); });
   }
   const nameL = el('label', '', 'Name'); nameL.htmlFor = 'mkName';
   const name = el('input'); name.id = 'mkName'; name.type = 'text'; name.maxLength = 60; name.autocomplete = 'off';
