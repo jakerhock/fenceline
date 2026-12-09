@@ -116,6 +116,11 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 .lnname{transform:translate(-50%,-50%)}
 .aim.leaflet-container,.aim .leaflet-interactive{cursor:crosshair}
 .h3{font-size:13px;font-weight:700;margin:14px 0 2px}
+.dock{position:absolute;z-index:1000;left:0;right:0;bottom:calc(26px + var(--sab));display:flex;flex-direction:column;align-items:center;gap:8px;
+  padding:0 max(12px,var(--sar)) 0 max(12px,var(--sal));pointer-events:none}
+.dock>.pill,.dock>.bar{position:static;transform:none;max-width:100%;pointer-events:auto}
+#trackBar{border-color:var(--pick)}
+#trackText::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--danger);margin-right:7px}
 .mlist{list-style:none;margin:6px 0;padding:0}
 .mlist button{display:flex;gap:9px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--rule);background:transparent;padding:10px 0;overflow-wrap:anywhere}
 .mlist i{width:12px;height:12px;border-radius:50%;flex:none;border:1px solid #fff8}
@@ -170,13 +175,19 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
   <button class="tool" id="drawBtn" type="button" aria-pressed="false" aria-label="Draw a line" title="Draw a line">
     <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="m6.6 16.7 3.9-2.7 3-4 3.9-2.7"/></svg>
   </button>
+  <button class="tool" id="trackBtn" type="button" aria-pressed="false" aria-label="Track my path" title="Track my path">
+    <svg viewBox="0 0 24 24"><path d="M4 20c5 0 3-7 8-7s3-6 7-7" stroke-dasharray="2.5 3.5"/><circle cx="19.5" cy="5.5" r="1.8"/></svg>
+  </button>
   <button class="tool" id="layBtn" type="button" aria-label="Marks and layers" title="Marks and layers">
     <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
   </button>
 </div>
 
+<div class="dock">
+<div class="bar" id="trackBar" hidden><span id="trackText"></span><button type="button" class="btn" id="trackMark" hidden>Mark here</button><button type="button" class="btn" id="trackCenter" hidden>Recenter</button><button type="button" class="btn go" id="trackStop">Stop and save</button></div>
 <div class="pill" id="pill" hidden><div class="spin" id="spin" hidden></div><span id="pillText"></span><button type="button" id="pillX" hidden>Clear</button></div>
 <div class="bar" id="bar" hidden><span id="barText"></span><button type="button" class="btn" id="barUndo" hidden>Undo</button><button type="button" class="btn go" id="barDone" hidden>Finish</button><button type="button" class="btn" id="barCancel">Cancel</button></div>
+</div>
 
 <section class="sheet" id="sheet" hidden aria-live="polite">
   <header>
@@ -622,7 +633,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 4';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 5';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
@@ -667,7 +678,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 function cleanMark(m){
   if(!m || (m.type !== 'pt' && m.type !== 'ln') || !Array.isArray(m.pts)) return null;
   const pts = m.pts.filter(p => Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number' && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180)
-    .map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]).slice(0, 2000);
+    .map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]).slice(0, 6000);
   if(pts.length < (m.type === 'pt' ? 1 : 2)) return null;
   return {id: typeof m.id === 'string' && m.id ? m.id.slice(0, 40) : newId(), type:m.type, pts: m.type === 'pt' ? [pts[0]] : pts,
     name:String(m.name || '').slice(0, 60), kind: KINDS.includes(m.kind) ? m.kind : 'Other', color:okColor(m.color),
@@ -898,6 +909,81 @@ function marksPanel(){
   return box;
 }
 for(const m of marks) drawMark(m);
+
+/* ---------- tracking: draw a line behind you as you walk ---------- */
+const TRACK_MAX = 6000;
+let track = null;   // the walk being recorded, or null
+const fmtClock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), hr = Math.floor(s / 3600), mn = Math.floor(s % 3600 / 60); return (hr ? hr + ':' + String(mn).padStart(2, '0') : mn) + ':' + String(s % 60).padStart(2, '0'); };
+function paintTrack(){
+  $('trackBar').hidden = !track; $('trackBtn').setAttribute('aria-pressed', String(!!track));
+  if(!track) return;
+  $('trackText').textContent = !track.seen ? 'Finding your location…' : fmtDist(track.dist) + ' · ' + fmtClock(Date.now() - track.started) + (track.weak ? ' · weak GPS' : '');
+  $('trackMark').hidden = !track.last; $('trackCenter').hidden = track.follow || !track.last;
+}
+async function wake(){ try{ if(track && navigator.wakeLock && document.visibilityState === 'visible') track.lock = await navigator.wakeLock.request('screen'); }catch(e){} }
+function saveTrackDraft(){ if(track && track.pts.length > 1) store.set('fl.track', {started:track.started, pts:track.pts}); }
+function trackToMark(pts, started, tag){
+  const when = new Date(started).toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+  const m = cleanMark({id:newId(), type:'ln', pts, name:'Track ' + when + (tag || ''), kind:'Other', color:'#3b9dff', notes:'', closed:false});
+  if(!m) return null;
+  marks.push(m); saveMarks(); drawMark(m); return m;
+}
+function onFix(pos){
+  if(!track) return;
+  const c = pos.coords, p = [+c.latitude.toFixed(6), +c.longitude.toFixed(6)], acc = c.accuracy || 0;
+  track.last = p; track.dot.setLatLng(p); if(!map.hasLayer(track.dot)) track.dot.addTo(map);
+  if(track.follow){ if(track.seen) map.panTo(p); else map.setView(p, Math.max(map.getZoom(), 17)); }
+  track.seen = true; track.weak = acc > 30;
+  if(!track.weak){            // skip rough fixes, and small moves that are only GPS jitter
+    const n = track.pts.length, prev = n ? track.pts[n - 1] : null, d = prev ? map.distance(prev, p) : Infinity;
+    if(d >= Math.max(track.step, acc * 0.4)){
+      track.pts.push(p); if(prev) track.dist += d;
+      if(track.pts.length >= TRACK_MAX){ const last = track.pts.length - 1; track.pts = track.pts.filter((q, i) => i % 2 === 0 || i === last); track.step *= 2; }
+      track.line.setLatLngs(track.pts);
+      if(track.pts.length % 5 === 0) saveTrackDraft();
+    }
+  }
+  paintTrack();
+}
+function onFixError(err){
+  if(!track || !err || err.code !== 1) return;     // 1 = permission denied; timeouts just keep waiting
+  stopTrack(true);
+  flash('Location is blocked for this page. Allow it in your browser settings, then start tracking again.', true);
+}
+function startTrack(){
+  if(!navigator.geolocation){ flash('This browser has no location service.', true); return; }
+  track = {pts:[], started:Date.now(), dist:0, step:4, follow:true, last:null, seen:false, weak:false, lock:null,
+    line:L.polyline([], {renderer:markSvg, pane:'marks', color:'#38e1ff', weight:5, opacity:0.95, interactive:false}).addTo(map),
+    dot:L.circleMarker([0, 0], {renderer:markSvg, pane:'marks', radius:8, color:'#fff', weight:3, fillColor:'#2b8cff', fillOpacity:1, interactive:false})};
+  track.watch = navigator.geolocation.watchPosition(onFix, onFixError, {enableHighAccuracy:true, maximumAge:1000, timeout:30000});
+  track.timer = setInterval(paintTrack, 1000);
+  wake(); paintTrack();
+}
+function stopTrack(keep){
+  if(!track) return;
+  const t = track; track = null;
+  try{ navigator.geolocation.clearWatch(t.watch); }catch(e){}
+  clearInterval(t.timer); map.removeLayer(t.line); map.removeLayer(t.dot);
+  try{ if(t.lock) t.lock.release(); }catch(e){}
+  try{ localStorage.removeItem('fl.track'); }catch(e){}
+  paintTrack();
+  if(!keep) return;
+  const m = t.pts.length > 1 ? trackToMark(t.pts, t.started) : null;
+  if(m){ setMode(null); editMark(m, true); map.fitBounds(L.latLngBounds(m.pts), fitOpts()); }
+  else flash('No distance was recorded, so there is nothing to save.');
+}
+$('trackBtn').addEventListener('click', () => { if(track) stopTrack(true); else startTrack(); });
+$('trackStop').addEventListener('click', () => stopTrack(true));
+$('trackCenter').addEventListener('click', () => { if(track && track.last){ track.follow = true; map.panTo(track.last); paintTrack(); } });
+$('trackMark').addEventListener('click', () => { if(track && track.last){ mode = 'mark'; tap(L.latLng(track.last[0], track.last[1])); } });
+map.on('dragstart', () => { if(track && track.follow){ track.follow = false; paintTrack(); } });
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') wake(); else saveTrackDraft(); });
+window.addEventListener('pagehide', saveTrackDraft);
+{ // a walk that was cut off (page closed or reloaded) is kept as a line
+  const d = store.get('fl.track', null); try{ localStorage.removeItem('fl.track'); }catch(e){}
+  if(d && Array.isArray(d.pts) && d.pts.length > 1 && trackToMark(d.pts, typeof d.started === 'number' ? d.started : Date.now(), ' (unfinished)'))
+    setTimeout(() => flash('An unfinished track was saved to your marks.'), 900);
+}
 
 /* ---------- wiring ---------- */
 map.on('moveend', () => {
