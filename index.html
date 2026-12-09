@@ -108,7 +108,8 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 .sw{width:34px;height:34px;border-radius:50%;border:2px solid var(--rule)}
 .sw[aria-pressed="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--ink)}
 .check{display:flex;gap:8px;align-items:center;margin-top:14px}
-.check input{width:20px;height:20px;flex:none}
+.check input{width:22px;height:22px;flex:none}
+.form label.check{text-transform:none;letter-spacing:0;font-size:15px;font-weight:600;color:var(--ink);border:1px solid var(--stake);background:var(--panel-2);border-radius:10px;padding:12px;margin:10px 0 0}
 .mk{display:grid;place-items:center}
 .mkdot{width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 5px #000a;display:grid;place-items:center;font:800 12px/1 var(--font);color:#14202b}
 .mkname,.lnname{position:absolute;white-space:nowrap;font:700 11px/1.2 var(--font);color:#fff;background:#14202bd9;padding:2px 6px;border-radius:6px;pointer-events:none}
@@ -186,7 +187,7 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 <div class="dock">
 <div class="bar" id="trackBar" hidden><span id="trackText"></span><button type="button" class="btn" id="trackMark" hidden>Mark here</button><button type="button" class="btn" id="trackCenter" hidden>Recenter</button><button type="button" class="btn go" id="trackStop">Stop and save</button></div>
 <div class="pill" id="pill" hidden><div class="spin" id="spin" hidden></div><span id="pillText"></span><button type="button" id="pillX" hidden>Clear</button></div>
-<div class="bar" id="bar" hidden><span id="barText"></span><button type="button" class="btn" id="barUndo" hidden>Undo</button><button type="button" class="btn go" id="barDone" hidden>Finish</button><button type="button" class="btn" id="barCancel">Cancel</button></div>
+<div class="bar" id="bar" hidden><span id="barText"></span><button type="button" class="btn" id="barUndo" hidden>Undo</button><button type="button" class="btn go" id="barDone" hidden>Finish line</button><button type="button" class="btn go" id="barClose" hidden>Close shape</button><button type="button" class="btn" id="barCancel">Cancel</button></div>
 </div>
 
 <section class="sheet" id="sheet" hidden aria-live="polite">
@@ -459,7 +460,7 @@ function flash(text, warn){ note = {text, warn}; refreshStatus(); setTimeout(() 
 $('pillX').addEventListener('click', () => { ownerSet = null; note = null; restyleAll(); refreshStatus(); });
 
 /* ---------- parcel sheet ---------- */
-function closeSheet(){ endEdit(); $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
+function closeSheet(){ endEdit(); $('shTitle').style.textTransform = ''; $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
 $('shClose').addEventListener('click', closeSheet);
 
 function pick(a, lc, names){
@@ -473,7 +474,7 @@ function show(c, name, v){
 function row(dl, label, value){ if(value === null || value === undefined || String(value).trim() === '') return; dl.append(el('dt', '', label), el('dd', '', String(value))); }
 
 async function select(rec){
-  endEdit();
+  endEdit(); $('shTitle').style.textTransform = '';
   const prev = selected; selected = rec;
   if(prev && recs.has(prev.key)) prev.layer.setStyle(styleFor(prev));
   rec.layer.setStyle(styleFor(rec)); rec.layer.bringToFront();
@@ -633,7 +634,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 5';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 6';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
@@ -706,7 +707,8 @@ function shapeAcres(pts){
     a += (pts[j][1] - o[1]) * kx * (pts[i][0] - o[0]) * ky - (pts[i][1] - o[1]) * kx * (pts[j][0] - o[0]) * ky;
   return Math.abs(a / 2) / 4046.8564;
 }
-const markMeasure = m => fmtDist(lineLen(m.pts, m.closed)) + (m.closed && m.pts.length > 2 ? ' · ' + shapeAcres(m.pts).toLocaleString(undefined, {maximumFractionDigits:2}) + ' ac' : '');
+const fmtAcres = pts => shapeAcres(pts).toLocaleString(undefined, {maximumFractionDigits:2}) + ' ac';
+const markMeasure = m => m.closed && m.pts.length > 2 ? fmtAcres(m.pts) + ' · ' + fmtDist(lineLen(m.pts, true)) + ' around' : fmtDist(lineLen(m.pts, false));
 function labelPoint(m){
   if(m.closed) return [m.pts.reduce((s, p) => s + p[0], 0) / m.pts.length, m.pts.reduce((s, p) => s + p[1], 0) / m.pts.length];
   let half = lineLen(m.pts) / 2;
@@ -750,9 +752,10 @@ function redrawDraft(){
 function paintBar(){
   $('bar').hidden = !mode; if(!mode) return;
   $('barText').textContent = mode === 'mark' ? 'Tap the map where the mark goes'
-    : !draft.length ? 'Tap the map to start the line' : draft.length === 1 ? 'Tap the next point' : fmtDist(lineLen(draft)) + ' · ' + draft.length + ' points';
+    : !draft.length ? 'Tap the map to start' : draft.length === 1 ? 'Tap the next point' : fmtDist(lineLen(draft)) + (draft.length > 2 ? ' · ' + fmtAcres(draft) + ' if closed' : '');
   $('barUndo').hidden = !(mode === 'draw' && draft.length);
   $('barDone').hidden = !(mode === 'draw' && draft.length > 1);
+  $('barClose').hidden = !(mode === 'draw' && draft.length > 2);
 }
 function setMode(m){
   if(m){ closeSheet(); $('results').hidden = true; }
@@ -774,24 +777,36 @@ $('markBtn').addEventListener('click', () => setMode(mode === 'mark' ? null : 'm
 $('drawBtn').addEventListener('click', () => setMode(mode === 'draw' ? null : 'draw'));
 $('barCancel').addEventListener('click', () => setMode(null));
 $('barUndo').addEventListener('click', () => { draft.pop(); redrawDraft(); paintBar(); });
-$('barDone').addEventListener('click', () => {
-  if(draft.length < 2) return;
-  const m = {id:newId(), type:'ln', pts:draft.slice(), name:'', kind:'Other', color:okColor(store.get('fl.lineColor', COLORS[1])), notes:'', closed:false};
+function finishDraft(closed){
+  if(draft.length < (closed ? 3 : 2)) return;
+  const m = {id:newId(), type:'ln', pts:draft.slice(), name:'', kind:'Other', color:okColor(store.get('fl.lineColor', COLORS[1])), notes:'', closed};
   marks.push(m); saveMarks(); setMode(null); editMark(m, true);
-});
+}
+$('barDone').addEventListener('click', () => finishDraft(false));
+$('barClose').addEventListener('click', () => finishDraft(true));
 document.addEventListener('keydown', e => { if(e.key === 'Escape' && mode) setMode(null); });
 
 function editMark(m, isNew){
   closeSheet(); editing = m; drawMark(m);
   const isPt = m.type === 'pt';
-  $('shTitle').textContent = isPt ? (isNew ? 'New mark' : 'Mark') : (isNew ? 'New line' : 'Line');
-  const sub = () => { $('shSub').textContent = isPt ? m.pts[0][0].toFixed(5) + ', ' + m.pts[0][1].toFixed(5) : markMeasure(m); };
+  const sub = () => {
+    $('shTitle').textContent = (isNew ? 'New ' : '') + (isPt ? 'mark' : m.closed ? 'area' : 'line');
+    $('shTitle').style.textTransform = 'capitalize';
+    $('shSub').textContent = isPt ? m.pts[0][0].toFixed(5) + ', ' + m.pts[0][1].toFixed(5) : markMeasure(m);
+  };
   sub(); editSub = sub;
   const changed = () => { saveMarks(); drawMark(m); sub(); };
   const body = $('shBody'); body.textContent = '';
   const f = el('div', 'form');
   const press = (btns, on) => btns.forEach(b => b.setAttribute('aria-pressed', String(b === on)));
 
+  if(!isPt && m.pts.length > 2){
+    const lab = el('label', 'check'), cb = el('input'), txt = el('span');
+    cb.type = 'checkbox'; cb.id = 'mkClosed'; cb.checked = m.closed;
+    const say = () => { txt.textContent = m.closed ? 'Closed shape: ' + fmtAcres(m.pts) : 'Close the shape to get acres (' + fmtAcres(m.pts) + ')'; };
+    cb.addEventListener('change', () => { m.closed = cb.checked; say(); changed(); });
+    say(); lab.append(cb, txt); f.append(lab);
+  }
   const nameL = el('label', '', 'Name'); nameL.htmlFor = 'mkName';
   const name = el('input'); name.id = 'mkName'; name.type = 'text'; name.maxLength = 60; name.autocomplete = 'off';
   name.value = m.name; name.placeholder = isPt ? m.kind : 'Fence, trail, food plot…';
@@ -816,12 +831,6 @@ function editMark(m, isNew){
     sws.append(b);
   });
   f.append(sws);
-  if(!isPt && m.pts.length > 2){
-    const lab = el('label', 'check'); lab.style.textTransform = 'none'; lab.style.letterSpacing = '0'; lab.style.fontSize = '14px'; lab.style.color = 'inherit';
-    const cb = el('input'); cb.type = 'checkbox'; cb.id = 'mkClosed'; cb.checked = m.closed;
-    cb.addEventListener('change', () => { m.closed = cb.checked; changed(); });
-    lab.append(cb, el('span', '', 'Close the shape and show acres')); f.append(lab);
-  }
   const notesL = el('label', '', 'Notes'); notesL.htmlFor = 'mkNotes';
   const notes = el('textarea'); notes.id = 'mkNotes'; notes.maxLength = 500; notes.value = m.notes;
   notes.addEventListener('input', () => { m.notes = notes.value; saveMarks(); });
@@ -843,7 +852,7 @@ function editMark(m, isNew){
     marks = marks.filter(x => x !== m); saveMarks(); removeMarkLayers(m.id); closeSheet();
   });
   acts.append(del); f.append(acts);
-  f.append(el('p', 'fine', (isPt ? 'Drag the mark on the map to move it. ' : 'To change the shape, delete the line and draw it again. ') + 'Changes save as you make them, on this device only.'));
+  f.append(el('p', 'fine', (isPt ? 'Drag the mark on the map to move it. ' : 'To change the shape, delete it and draw it again. ') + 'Changes save as you make them, on this device only.'));
   body.append(f);
   $('sheet').hidden = false;
   if(isPt){   // keep the mark clear of the sheet so it can be seen and dragged
@@ -868,7 +877,7 @@ function marksPanel(){
   const ul = el('ul', 'mlist');
   for(const m of marks){
     const li = el('li'), b = el('button'), dot = el('i'); b.type = 'button'; dot.style.background = okColor(m.color);
-    b.append(dot, el('span', '', m.type === 'pt' ? (m.name ? m.name + ' · ' + m.kind : m.kind) : (m.name || 'Line') + ' · ' + markMeasure(m)));
+    b.append(dot, el('span', '', m.type === 'pt' ? (m.name ? m.name + ' · ' + m.kind : m.kind) : (m.name || (m.closed ? 'Area' : 'Line')) + ' · ' + markMeasure(m)));
     b.addEventListener('click', () => {
       const cur = marks.find(x => x.id === m.id); if(!cur) return;
       if(cur.type === 'pt') map.setView(cur.pts[0], Math.max(map.getZoom(), 16)); else map.fitBounds(L.latLngBounds(cur.pts), fitOpts());
