@@ -34,7 +34,7 @@ html,body{height:100%;margin:0;background:var(--panel);color:var(--ink);font:14p
 button,input{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--pick);outline-offset:2px}
-#map{position:absolute;inset:0;background:#0d151c}
+#map{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;background:#0d151c}
 
 /* ---------- top bar ---------- */
 .top{position:absolute;z-index:1000;top:calc(10px + var(--sat));left:calc(10px + var(--sal));right:calc(62px + var(--sar));
@@ -119,6 +119,9 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 .lnname{transform:translate(-50%,-50%)}
 .aim.leaflet-container,.aim .leaflet-interactive{cursor:crosshair}
 .h3{font-size:13px;font-weight:700;margin:14px 0 2px}
+.ctyname{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font:800 12px/1 var(--font);letter-spacing:.09em;text-transform:uppercase;color:#fff;
+  text-shadow:0 0 4px #000,0 0 4px #000,0 1px 2px #000;pointer-events:none}
+.light .ctyname{color:#4c1d95;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff}
 .wind{border:1px solid var(--rule);background:var(--panel-2);border-radius:12px;padding:12px;margin-top:10px}
 .windtop{display:flex;gap:12px;align-items:center}
 .windarrow{width:46px;height:46px;flex:none;border-radius:50%;background:var(--panel);border:1px solid var(--rule);display:grid;place-items:center}
@@ -685,7 +688,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 12';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 13';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
@@ -1168,7 +1171,40 @@ const countySvg = L.svg({pane:'county'});
 const countyGroup = L.layerGroup();
 const COUNTY_SRC = ['https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1',
   'https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Census_Counties/FeatureServer/0'];
-let countyOn = store.get('fl.county', true) !== false, countyHave = null, countyBusy = false, countyCase = null, countyLine = null;
+let countyOn = store.get('fl.county', true) !== false, countyHave = null, countyBusy = false, countyCase = null, countyLine = null, countyFeats = [];
+const countyNames = L.layerGroup().addTo(map);
+function inRing(lng, lat, ring){
+  let inside = false;
+  for(let i = 0, j = ring.length - 1; i < ring.length; j = i++){
+    const a = ring[i], b = ring[j];
+    if((a[1] > lat) !== (b[1] > lat) && lng < (b[0] - a[0]) * (lat - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+function inCounty(f, lng, lat){
+  const bb = f.__bb; if(lng < bb[0] || lng > bb[2] || lat < bb[1] || lat > bb[3]) return false;
+  const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+  return polys.some(p => p[0] && inRing(lng, lat, p[0]));
+}
+/* When zoomed in with a county line on screen, name the county on each side of it.
+   Each name sits in the middle of the part of that county you can see. */
+function labelCounties(){
+  countyNames.clearLayers();
+  if(!countyOn || !countyFeats.length || map.getZoom() < 12 || !map.hasLayer(countyGroup)) return;
+  const size = map.getSize(), groups = new Map();
+  for(let ix = 0; ix < 7; ix++) for(let iy = 0; iy < 8; iy++){
+    const ll = map.containerPointToLatLng([size.x * (0.12 + 0.76 * ix / 6), size.y * (0.2 + 0.65 * iy / 7)]);
+    const f = countyFeats.find(c => inCounty(c, ll.lng, ll.lat)); if(!f) continue;
+    if(!groups.has(f)) groups.set(f, []); groups.get(f).push(ll);
+  }
+  if(groups.size < 2) return;                      // no county line in view
+  for(const [f, pts] of groups){
+    const name = String((f.properties && f.properties.NAME) || '').trim(); if(!name) continue;
+    const lat = pts.reduce((s, q) => s + q.lat, 0) / pts.length, lng = pts.reduce((s, q) => s + q.lng, 0) / pts.length;
+    const at = pts.reduce((best, q) => (q.lat - lat) ** 2 + (q.lng - lng) ** 2 < (best.lat - lat) ** 2 + (best.lng - lng) ** 2 ? q : best);
+    countyNames.addLayer(L.marker(at, {interactive:false, keyboard:false, icon:L.divIcon({className:'lbl', html:'<span class="ctyname">' + esc(name) + '</span>', iconSize:[0, 0]})}));
+  }
+}
 function styleCounty(){
   if(!countyLine) return;
   const light = base === 'road' || base === 'topo';
@@ -1176,9 +1212,10 @@ function styleCounty(){
   countyLine.setStyle({color: light ? '#6d28d9' : '#fff', weight:2.2, opacity:0.95, fill:false});
 }
 async function loadCounties(){
-  if(!countyOn || map.getZoom() < 6){ if(map.hasLayer(countyGroup)) map.removeLayer(countyGroup); return; }
+  if(!countyOn || map.getZoom() < 6){ if(map.hasLayer(countyGroup)) map.removeLayer(countyGroup); labelCounties(); return; }
   if(!map.hasLayer(countyGroup)) countyGroup.addTo(map);
   const z = Math.round(map.getZoom()), view = map.getBounds();
+  labelCounties();
   if(countyHave && countyHave.box.contains(view) && z <= countyHave.z + 1) return;   // already drawn for this area at about this detail
   if(countyBusy) return;
   countyBusy = true;
@@ -1189,7 +1226,7 @@ async function loadCounties(){
       try{
         const j = await fetchJSON(url + '/query?' + new URLSearchParams({where:'1=1', geometry:[box.getWest(), box.getSouth(), box.getEast(), box.getNorth()].map(v => v.toFixed(4)).join(','),
           geometryType:'esriGeometryEnvelope', inSR:'4326', spatialRel:'esriSpatialRelIntersects', outFields:'NAME', outSR:'4326', maxAllowableOffset:tol.toFixed(6), geometryPrecision:'5', f:'geojson'}));
-        if(j.features && j.features.length){ feats = j.features.filter(f => f && f.geometry); break; }
+        if(j.features && j.features.length){ feats = j.features.filter(f => f && f.geometry && (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')); break; }
       }catch(e){}
     }
     if(feats && feats.length){
@@ -1198,6 +1235,12 @@ async function loadCounties(){
       countyCase = L.geoJSON(fc, o); countyLine = L.geoJSON(fc, o);
       countyGroup.addLayer(countyCase).addLayer(countyLine); styleCounty();
       countyHave = {box, z};
+      for(const f of feats){
+        let w = 180, s = 90, e = -180, n = -90;
+        for(const p of (f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates)) for(const q of (p[0] || [])){ if(q[0] < w) w = q[0]; if(q[0] > e) e = q[0]; if(q[1] < s) s = q[1]; if(q[1] > n) n = q[1]; }
+        f.__bb = [w, s, e, n];
+      }
+      countyFeats = feats; labelCounties();
     }
   } finally { countyBusy = false; }
   if(feats && feats.length) loadCounties();     // the map may have moved while this was loading
