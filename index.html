@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#14202b">
+<title>Fenceline</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Layout: the map is the whole screen; a search bar and basemap switch float on top,
+   round tool buttons sit on the right, and the selected parcel opens as a bottom sheet
+   (phone) or a left panel (wide screens). One dark chrome, built to sit over imagery. */
+:root{
+  --panel:#14202b;          /* chrome ground: slate with a blue bias */
+  --panel-2:#1d2c3a;        /* raised rows, inputs */
+  --rule:#2c3f50;           /* hairlines */
+  --ink:#eef3f7;            /* primary text */
+  --ink-2:#9db0c0;          /* secondary text */
+  --stake:#ff9d2e;          /* survey-stake orange: parcel lines, accent */
+  --pick:#38e1ff;           /* selected parcel */
+  --owner:#ffe14a;          /* same-owner highlight */
+  --danger:#ff7a6b;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+  --sal:env(safe-area-inset-left,0px); --sar:env(safe-area-inset-right,0px);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--panel);color:var(--ink);font:14px/1.4 var(--font);overflow:hidden}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--pick);outline-offset:2px}
+#map{position:absolute;inset:0;background:#0d151c}
+
+/* ---------- top bar ---------- */
+.top{position:absolute;z-index:1000;top:calc(10px + var(--sat));left:calc(10px + var(--sal));right:calc(62px + var(--sar));
+  display:flex;flex-direction:column;gap:8px;max-width:430px;pointer-events:none}
+.top>*{pointer-events:auto}
+.search{display:flex;background:var(--panel);border:1px solid var(--rule);border-radius:10px;box-shadow:0 4px 18px #0007;overflow:hidden}
+.search input{flex:1;min-width:0;border:0;background:transparent;padding:11px 12px;font-size:16px;outline:none}
+.search input::placeholder{color:var(--ink-2)}
+.search button{border:0;background:transparent;padding:0 13px;color:var(--ink-2)}
+.search button:hover{color:var(--ink)}
+.results{background:var(--panel);border:1px solid var(--rule);border-radius:10px;box-shadow:0 4px 18px #0007;max-height:46vh;overflow:auto}
+.results .note{padding:10px 12px;color:var(--ink-2)}
+.res{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--rule);background:transparent;padding:9px 12px}
+.res:last-child{border-bottom:0}
+.res:hover{background:var(--panel-2)}
+.res b{display:block;font-weight:600;overflow-wrap:anywhere}
+.res span{color:var(--ink-2);font-size:12.5px}
+.seg{display:inline-flex;align-self:flex-start;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:3px;box-shadow:0 4px 18px #0007}
+.seg button{border:0;background:transparent;padding:7px 11px;border-radius:7px;color:var(--ink-2);font-weight:600;font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--stake);color:#22140a}
+
+/* ---------- right-hand tools ---------- */
+.tools{position:absolute;z-index:1000;top:calc(10px + var(--sat));right:calc(10px + var(--sar));display:flex;flex-direction:column;gap:8px}
+.tool{width:42px;height:42px;border-radius:50%;border:1px solid var(--rule);background:var(--panel);box-shadow:0 4px 14px #0007;
+  display:grid;place-items:center;font-weight:700;font-size:13px}
+.tool svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tool[aria-pressed="true"]{background:var(--stake);color:#22140a;border-color:var(--stake)}
+
+/* ---------- status pill ---------- */
+.pill{position:absolute;z-index:1000;left:50%;transform:translateX(-50%);bottom:calc(26px + var(--sab));
+  background:var(--panel);border:1px solid var(--rule);border-radius:999px;padding:8px 14px;box-shadow:0 4px 18px #0007;
+  display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);font-weight:600}
+.pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill button{border:0;background:var(--panel-2);border-radius:999px;padding:3px 9px;color:var(--ink-2)}
+.pill.warn{border-color:var(--danger)}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--rule);border-top-color:var(--stake);animation:sp .8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+
+/* ---------- parcel sheet ---------- */
+.sheet{position:absolute;z-index:1100;left:0;right:0;bottom:0;max-height:58%;display:flex;flex-direction:column;
+  background:var(--panel);border-top:1px solid var(--rule);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0009;
+  padding-bottom:var(--sab)}
+.sheet header{display:flex;gap:10px;align-items:flex-start;padding:14px calc(14px + var(--sar)) 10px calc(16px + var(--sal));border-bottom:1px solid var(--rule)}
+.sheet h2{margin:0;font-size:17px;line-height:1.25;font-weight:700;overflow-wrap:anywhere;text-wrap:balance}
+.sheet .sub{color:var(--ink-2);margin-top:3px;font-variant-numeric:tabular-nums}
+.sheet .sub code{font-family:var(--mono);font-size:12.5px}
+.x{margin-left:auto;flex:none;width:34px;height:34px;border-radius:50%;border:0;background:var(--panel-2);font-size:18px;line-height:1}
+.body{overflow:auto;padding:4px calc(16px + var(--sar)) 14px calc(16px + var(--sal));-webkit-overflow-scrolling:touch}
+dl{margin:0;display:grid;grid-template-columns:minmax(92px,34%) 1fr;column-gap:12px}
+dt,dd{margin:0;padding:8px 0;border-bottom:1px solid var(--rule);min-width:0}
+dt{color:var(--ink-2);font-size:12px;letter-spacing:.04em;text-transform:uppercase;padding-top:10px}
+dd{overflow-wrap:anywhere;white-space:pre-line;font-variant-numeric:tabular-nums}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.btn{border:1px solid var(--rule);background:var(--panel-2);border-radius:8px;padding:8px 11px;font-weight:600;text-decoration:none;color:var(--ink)}
+.btn.go{background:var(--stake);border-color:var(--stake);color:#22140a}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
+.fine{color:var(--ink-2);font-size:12px;margin:12px 0 0}
+.layers input{width:100%;background:var(--panel-2);border:1px solid var(--rule);border-radius:8px;padding:9px 10px;font-size:16px;margin:6px 0}
+.layers li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.layers ul{list-style:none;margin:6px 0;padding:0}
+@media (min-width:820px){
+  .sheet{left:calc(10px + var(--sal));right:auto;bottom:10px;top:calc(112px + var(--sat));width:380px;max-height:none;border:1px solid var(--rule);border-radius:14px}
+}
+
+/* ---------- map furniture ---------- */
+.lbl{pointer-events:none!important;background:none;border:0}
+.plabel{position:absolute;transform:translate(-50%,-50%);text-align:center;font:700 10.5px/1.15 var(--font);color:#fff;
+  text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.plabel i{display:block;font-style:normal;font-weight:600;color:var(--stake)}
+.light .plabel{color:#2a1503;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff}
+.light .plabel i{color:#9a3d00}
+.leaflet-container{font:12px/1.4 var(--font)}
+.leaflet-bar a{background:var(--panel);color:var(--ink);border-color:var(--rule)}
+.leaflet-bar a:hover{background:var(--panel-2);color:var(--ink)}
+.leaflet-control-attribution{background:#14202bcc!important;color:var(--ink-2)}
+.leaflet-control-attribution a{color:var(--ink)}
+.leaflet-bottom.leaflet-right{margin-bottom:var(--sab);margin-right:var(--sar)}
+.leaflet-bottom.leaflet-left{margin-bottom:var(--sab);margin-left:var(--sal)}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Property map"></div>
+
+<div class="top">
+  <form class="search" id="searchForm" role="search">
+    <input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Owner name, parcel number or address" aria-label="Search parcels">
+    <button type="submit" aria-label="Search">Search</button>
+  </form>
+  <div class="results" id="results" hidden></div>
+  <div class="seg" role="group" aria-label="Map type">
+    <button type="button" data-base="sat">Satellite</button>
+    <button type="button" data-base="hybrid">Hybrid</button>
+    <button type="button" data-base="road">Road</button>
+    <button type="button" data-base="topo">Topo</button>
+  </div>
+</div>
+
+<div class="tools">
+  <button class="tool" id="locBtn" type="button" aria-pressed="false" aria-label="Show my location" title="Show my location">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+  </button>
+  <button class="tool" id="lblBtn" type="button" aria-pressed="true" aria-label="Owner names on the map" title="Owner names on the map">Aa</button>
+  <button class="tool" id="layBtn" type="button" aria-label="Parcel layers" title="Parcel layers">
+    <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+  </button>
+</div>
+
+<div class="pill" id="pill" hidden><div class="spin" id="spin" hidden></div><span id="pillText"></span><button type="button" id="pillX" hidden>Clear</button></div>
+
+<section class="sheet" id="sheet" hidden aria-live="polite">
+  <header>
+    <div style="min-width:0"><h2 id="shTitle"></h2><div class="sub" id="shSub"></div></div>
+    <button class="x" id="shClose" type="button" aria-label="Close">×</button>
+  </header>
+  <div class="body" id="shBody"></div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+/* Built-in parcel layers: each Illinois county's own public ArcGIS layer.
+   Row: [slug, county, layer URL, parcel-number field, site-address field, [south, west, north, east]] */
+const REGISTRY = [["wabash","Wabash","https://services7.arcgis.com/d0oAi0xAdGJbaKk8/arcgis/rest/services/Parcels/FeatureServer/0","PIN","site_address",[38.191,-88.039,38.625,-87.601]],["adams","Adams","https://services3.arcgis.com/BXTAaNPMn1VANOeH/arcgis/rest/services/ParcelsOnlineMap/FeatureServer/0","PIN","SiteAddress",[39.711,-91.566,40.25,-90.871]],["alexander","Alexander","https://services6.arcgis.com/27cTpg5KhGu0zyjv/arcgis/rest/services/Dogtooth_Bend/FeatureServer/1","APN",null,[36.937,-89.564,37.39,-89.08]],["bond","Bond","https://services.arcgis.com/VbP0KHITyLTMBTy3/arcgis/rest/services/Parcels/FeatureServer/0","parcel_number","site_address",[38.691,-89.696,39.078,-89.206]],["brown","Brown","https://services1.arcgis.com/aHxsJXn8GAlRIIIg/arcgis/rest/services/Parcels/FeatureServer/2","PIN","site_address",[39.793,-90.973,40.159,-90.465]],["bureau","Bureau","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcels_Bureau1/FeatureServer/0","PIN",null,[41.1,-89.918,41.64,-89.121]],["cass","Cass","https://services6.arcgis.com/V2LJYC87cmRXF2Z3/arcgis/rest/services/Map_WFL1/FeatureServer/5","PARCEL_ID","SITUS",[39.827,-90.635,40.178,-89.948]],["champaign","Champaign","https://services.arcgis.com/tpnvcOxxttZuMwYB/arcgis/rest/services/bike_share_public_WFL1/FeatureServer/41","PIN",null,[39.831,-88.516,40.454,-87.885]],["christian","Christian","https://services.arcgis.com/Xn3XOQd1zDlYr9z7/arcgis/rest/services/Parcels/FeatureServer/0","ParcelNumber","SiteAddress",[39.299,-89.591,39.871,-88.982]],["clark","Clark","https://services5.arcgis.com/9Z9r3rLUCq0SjsRb/arcgis/rest/services/Clark_County_Parcels/FeatureServer/0","PIN","site_addre",[39.119,-88.064,39.538,-87.489]],["clay","Clay","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcels_Clay/FeatureServer/0","GIS_Parcel_Number","TSC_Site_Address",[38.557,-88.752,38.968,-88.212]],["clinton","Clinton","https://services3.arcgis.com/gnvxvf9aoRBjW15Q/arcgis/rest/services/ClintonCo_Parcel_2/FeatureServer/0","GIS_Parcel_Number","TSC_Site_Address",[38.369,-89.765,38.791,-89.095]],["cumberland","Cumberland","https://services3.arcgis.com/wLNQBWR5Fy6KPoGg/arcgis/rest/services/Parcel_CumberlandIL/FeatureServer/0","PIN","site_address",[39.125,-88.522,39.429,-87.961]],["dekalb","DeKalb","https://services7.arcgis.com/hEXJrPwm89CLXBYe/arcgis/rest/services/DeKalbIL_Parcels/FeatureServer/0","Parcel_Number","SiteAddress",[41.58,-88.998,42.206,-88.543]],["dewitt","De Witt","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcel_DeWittIL/FeatureServer/0","ParcelNumber","SiteAddress",[40.005,-89.205,40.339,-88.526]],["douglas","Douglas","https://services3.arcgis.com/HXjsHxkFFcZquC8P/arcgis/rest/services/Parcels/FeatureServer/0","parcel_num","site_addre",[39.601,-88.526,39.934,-87.892]],["edwards","Edwards","https://services5.arcgis.com/anr3PwUmzQdlCbyr/arcgis/rest/services/PARCELS/FeatureServer/0","PIN","site_address",[38.21,-88.204,38.626,-87.9]],["effingham","Effingham","https://services5.arcgis.com/4aeqJB5xSs86LgEv/arcgis/rest/services/parcels/FeatureServer/0","PARCELID","SiteAddres",[38.865,-88.861,39.264,-88.314]],["fayette","Fayette","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcels_Soils/FeatureServer/0","GIS_Parcel_Number","TSC_Site_Address1",[38.691,-89.315,39.266,-88.651]],["franklin","Franklin","https://services7.arcgis.com/gb3yKpyyBmugDAn1/arcgis/rest/services/Parcel_Franklin/FeatureServer/0","parcel_num","site_addre",[37.816,-89.229,38.179,-88.659]],["fulton","Fulton","https://services7.arcgis.com/O9Z7JkIFFJ6nOIIq/arcgis/rest/services/Parcels/FeatureServer/0","PIN","site_addre",[40.14,-90.505,40.77,-89.82]],["greene","Greene","https://services1.arcgis.com/Ggva1SWphWGX4bb8/arcgis/rest/services/Greene_County/FeatureServer/8","PIN","SiteAddres",[39.068,-90.673,39.576,-90.103]],["hamilton","Hamilton","https://services3.arcgis.com/49YxBsMNEjT1wN6z/arcgis/rest/services/Parcels_Hamilton2/FeatureServer/0","PIN","SitusAddress1",[37.86,-88.758,38.31,-88.324]],["hancock","Hancock","https://services6.arcgis.com/BN5dINZZvv0oeIev/arcgis/rest/services/Hancock_Parcel/FeatureServer/54","parcel_number","site_address",[40.147,-91.557,40.694,-90.863]],["henry","Henry","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcel_Henry/FeatureServer/0","ParcelNumber_Formatted","location_addr",[41.101,-90.492,41.635,-89.813]],["iroquois","Iroquois","https://services6.arcgis.com/6FZQl5a5SiSFMv8P/arcgis/rest/services/Parcels/FeatureServer/0","ParcelNumber","SiteAddress",[40.435,-88.181,41.06,-87.482]],["jackson","Jackson","https://services2.arcgis.com/lNrzIHYICuzkgTNM/arcgis/rest/services/Parcels/FeatureServer/0","PIN","site_addre",[37.52,-89.741,38.004,-89.103]],["jasper","Jasper","https://services3.arcgis.com/11E0zsJ2JyIebDzH/arcgis/rest/services/REACH_Parcels/FeatureServer/0","CountyPin","site_address",[38.804,-88.415,39.228,-87.905]],["jefferson","Jefferson","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcel_JeffersonIL2/FeatureServer/0","PIN","site_address",[38.079,-89.202,38.524,-88.654]],["jersey","Jersey","https://services5.arcgis.com/4E4kKjeF2wUJQ8Fi/arcgis/rest/services/Parcel_JerseyIL/FeatureServer/0","PIN","site_address",[38.875,-90.661,39.308,-90.102]],["johnson","Johnson","https://services2.arcgis.com/kVhBUtzgRFJZxuuX/arcgis/rest/services/JohnsonIL_Parcels_(1)/FeatureServer/0","PIN","site_addre",[37.251,-89.1,37.655,-88.663]],["kankakee","Kankakee","https://services2.arcgis.com/wtCeg7DiC1GyX2L9/arcgis/rest/services/Parcels_and_Subdivisions_AGOL/FeatureServer/0","pin","site_address",[40.953,-88.306,41.351,-87.482]],["lawrence","Lawrence","https://services2.arcgis.com/AtoBX9sHdZu4i3gx/arcgis/rest/services/Parcels/FeatureServer/0","GISPin","SiteAddress",[38.524,-87.968,38.908,-87.458]],["logan","Logan","https://services.arcgis.com/pPTAs43AFhhk0pXQ/arcgis/rest/services/Logan_County_Parcels/FeatureServer/1","parcel_number","site_address",[39.868,-89.66,40.38,-89.102]],["macon","Macon","https://services1.arcgis.com/a3k0qIja5SolIRYR/arcgis/rest/services/Parcels2021/FeatureServer/1","PIN","SiteAddres",[39.606,-89.275,40.109,-88.699]],["marion","Marion","https://services8.arcgis.com/bcQYzj0jmLWRU0zq/arcgis/rest/services/Eagleview_Parcels/FeatureServer/11","PIN","site_address",[38.424,-89.195,38.88,-88.653]],["marshall","Marshall","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcel_MarshallIL/FeatureServer/0","ParcelNumber","SiteAddress",[40.873,-89.699,41.202,-89.008]],["mason","Mason","https://services6.arcgis.com/V2LJYC87cmRXF2Z3/arcgis/rest/services/Map_WFL1/FeatureServer/8","PARCEL_ID","SITUS",[40.007,-90.404,40.493,-89.556]],["mchenry","McHenry","https://services1.arcgis.com/6iYC5AXXYapRVNzl/arcgis/rest/services/McHenry_County_TaxParcels/FeatureServer/0","ParcelNumber","SiteAddress",[42.105,-88.76,42.542,-88.145]],["mercer","Mercer","https://services1.arcgis.com/p5CKEkDVdYePfy0g/arcgis/rest/services/Parcel/FeatureServer/39","PIN","site_address",[41.017,-91.153,41.385,-90.388]],["monroe","Monroe","https://services.arcgis.com/AZVIEb4WFZST2UYx/arcgis/rest/services/Parcels2019/FeatureServer/0","PARCEL_NUM","SiteAdd",[38.039,-90.419,38.569,-89.854]],["morgan","Morgan","https://services3.arcgis.com/95PFahBF8eyGEfuc/arcgis/rest/services/TaxParcels/FeatureServer/0","pin","site_addre",[39.475,-90.659,39.931,-89.879]],["peoria","Peoria","https://services.arcgis.com/iPiPjILCMYxPZWTc/arcgis/rest/services/Tax_Parcels/FeatureServer/5","PIN","prop_street",[40.465,-90.043,41.029,-89.404]],["putnam","Putnam","https://services6.arcgis.com/Z2F3lckKXNBvWQZU/arcgis/rest/services/Parcel/FeatureServer/1","ParcelNumber","SiteAddress",[41.054,-89.521,41.373,-89.118]],["randolph","Randolph","https://services5.arcgis.com/pweYHqdOby1TE9DD/arcgis/rest/services/PublishedFabric/FeatureServer/0","parcel_num","site_addre",[37.755,-90.258,38.273,-89.547]],["rockisland","Rock Island","https://services9.arcgis.com/6FnscPPlUa9DXXOk/arcgis/rest/services/Parcels/FeatureServer/0","PIN","site_address",[41.282,-91.123,41.832,-90.103]],["schuyler","Schuyler","https://services9.arcgis.com/6WBCrIMyoycGocqb/arcgis/rest/services/Parcel_Schuyler/FeatureServer/0","parcel_number","site_address",[39.934,-90.973,40.334,-90.158]],["stark","Stark","https://services6.arcgis.com/IMZwRRU1qL5MDxBH/arcgis/rest/services/LandParcels/FeatureServer/1","ParcelNumber","SiteAddress",[40.928,-90.041,41.287,-89.596]],["union","Union","https://services5.arcgis.com/72ZZon8FQb6nYtKt/arcgis/rest/services/Union_IL_Parcel_Map_WFL1/FeatureServer/0","parcel_num","site_addre",[37.287,-89.575,37.656,-88.996]],["warren","Warren","https://services9.arcgis.com/RIfeUk3WiZQO2Wv1/arcgis/rest/services/parcels/FeatureServer/0","PARCELID","SitusAddress1",[40.58,-90.849,41.119,-90.395]],["washington","Washington","https://services5.arcgis.com/72ZZon8FQb6nYtKt/arcgis/rest/services/WashingtonIL_wEdgeParcels/FeatureServer/0","PIN",null,[38.164,-89.764,38.563,-89.096]],["wayne","Wayne","https://services3.arcgis.com/uPUVi2srVxNIkSU7/arcgis/rest/services/Parcel_WayneIL/FeatureServer/0","ParcelNumber","SitusAddress1",[38.207,-88.758,38.661,-88.098]],["white","White","https://services.arcgis.com/4YineAQdtmx0tv46/arcgis/rest/services/Parcels_WhiteIL2/FeatureServer/0","PIN","site_address",[37.845,-88.426,38.31,-87.882]],["whiteside","Whiteside","https://services.arcgis.com/l0M0OC6J9QAHCiGx/arcgis/rest/services/Tax_Parcels_Ver_2_Parcels_Only/FeatureServer/0","PARCELID","SITEADDRESS",[41.534,-90.305,41.982,-89.586]],["woodford","Woodford","https://services1.arcgis.com/iOG1OLysrxLAswZi/arcgis/rest/services/Parcels_with_Devnet_Public_View/FeatureServer/36","Parcel_Number","Site_Address_1",[40.55,-89.614,40.979,-88.881]]];
+
+const CELL_Z = 13;      // parcels are fetched and cached in zoom-13 map cells
+const MIN_Z = 14;       // property lines load from this zoom in
+const LABEL_Z = 15;     // owner names appear from this zoom in
+const MAX_PARCELS = 14000;
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+function el(tag, cls, text){ const n = document.createElement(tag); if(cls) n.className = cls; if(text !== undefined && text !== null) n.textContent = text; return n; }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtAc = v => { const n = Number(v); return isFinite(n) && n > 0 ? n.toLocaleString(undefined,{maximumFractionDigits:2}) + ' ac' : ''; };
+const fmtUsd = v => { const n = Number(v); return isFinite(n) && n > 0 ? n.toLocaleString(undefined,{style:'currency',currency:'USD',maximumFractionDigits: n % 1 ? 2 : 0}) : ''; };
+
+/* ---------- layers registry ---------- */
+const counties = REGISTRY.map(r => ({slug:r[0], name:r[1] + ' County', url:r[2], idHint:r[3], addrHint:r[4], bbox:r[5]}));
+for(const u of store.get('fl.custom', [])) counties.push({slug:'custom:' + u, name:'Added layer', url:u, custom:true});
+const bySlug = s => counties.find(c => c.slug === s);
+
+async function fetchJSON(url){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
+  try{
+    const r = await fetch(url, {signal:ctl.signal});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if(j && j.error) throw new Error(j.error.message || 'Server error');
+    return j;
+  } finally { clearTimeout(t); }
+}
+
+/* Read a layer's field list once and work out which columns hold owner, acres, parcel number, address. */
+function getMeta(c){
+  if(c.metaP) return c.metaP;
+  c.metaP = fetchJSON(c.url + '?f=json').then(j => {
+    const fields = j.fields || [];
+    const isStr = f => f.type === 'esriFieldTypeString';
+    const find = names => { for(const n of names){ const f = fields.find(f => f.name.toLowerCase() === n); if(f) return f.name; } return null; };
+    c.fields = fields;
+    c.types = Object.fromEntries(fields.map(f => [f.name, f.type]));
+    c.oid = j.objectIdField || (fields.find(f => f.type === 'esriFieldTypeOID') || {}).name || 'OBJECTID';
+    c.page = Math.max(100, Math.min(j.maxRecordCount || 1000, 2000));
+    c.owner = find(['owner1_name','owner_name','ownername','owner','own_name','owner1','ownername1','owner_1','taxpayer','taxpayer_name','taxname','tax_name','mailto_name','taxbill_name'])
+      || (fields.find(f => isStr(f) && /owner|taxpayer/i.test(f.name) && !/(addr|city|state|zip|csz|_id$|doc|book|page|type|occ|pct|percent)/i.test(f.name)) || {}).name || null;
+    c.acres = find(['gross_acres','acres','acreage','deeded_acres','deededacres','calc_acres','calcacres','gis_acres','gisacres','legal_acres','total_acres','totalacres'])
+      || (fields.find(f => /acre/i.test(f.name)) || {}).name || null;
+    c.id = (c.idHint && find([c.idHint.toLowerCase()])) || find(['pin','parcel_number','parcelnumber','parcel_num','parcelid','parcel_id','apn','gispin','gis_parcel_number']) || null;
+    c.addr = (c.addrHint && find([c.addrHint.toLowerCase()])) || find(['site_address','siteaddress','situs','situsaddress1','site_addre','address']) || null;
+    if(c.custom && j.name) c.name = j.name;
+    return c;
+  });
+  c.metaP.catch(() => { c.metaP = null; });
+  return c.metaP;
+}
+
+/* ---------- map ---------- */
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const view = store.get('fl.view', {lat:38.4106, lng:-87.7614, z:15});
+const map = L.map('map', {zoomControl:false, preferCanvas:true, renderer:L.canvas({padding:0.3, tolerance:5}), maxZoom:21})
+  .setView([view.lat, view.lng], view.z);
+L.control.zoom({position:'bottomright'}).addTo(map);
+L.control.scale({metric:false, position:'bottomleft'}).addTo(map);
+map.attributionControl.setPrefix(false);
+
+const bases = {
+  sat:  [L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:19, maxZoom:21, attribution:'Imagery © Esri, Maxar, Earthstar Geographics'})],
+  road: [L.tileLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:19, maxZoom:21, attribution:'Roads © Esri, HERE, Garmin, OpenStreetMap contributors'})],
+  topo: [L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:16, maxZoom:21, attribution:'Topo: USGS The National Map'})]
+};
+bases.hybrid = [bases.sat[0],
+  L.tileLayer(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:21}),
+  L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:21})];
+let base = null;
+function setBase(name){
+  if(!bases[name]) name = 'hybrid';
+  if(base) for(const l of bases[base]) map.removeLayer(l);
+  base = name;
+  for(const l of bases[name]) l.addTo(map);
+  $('map').classList.toggle('light', name === 'road' || name === 'topo');
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.base === name)));
+  store.set('fl.base', name);
+  restyleAll();
+}
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setBase(b.dataset.base)));
+
+/* ---------- parcels ---------- */
+const parcelGroup = L.featureGroup().addTo(map);
+const labelGroup = L.layerGroup().addTo(map);
+const recs = new Map();        // "slug|objectid" -> record
+const done = new Set();        // "slug|x|y" cells already loaded or loading
+let selected = null, ownerSet = null, failed = '';
+
+function styleFor(rec){
+  const light = base === 'road' || base === 'topo';
+  if(rec === selected) return {color:'#38e1ff', weight:3.2, opacity:1, fill:true, fillColor:'#38e1ff', fillOpacity:0.18};
+  if(ownerSet && ownerSet.has(rec.key)) return {color: light ? '#a16207' : '#ffe14a', weight:2.6, opacity:1, fill:true, fillColor:'#ffe14a', fillOpacity:0.26};
+  return {color: light ? '#c2410c' : '#ffab3d', weight:1.3, opacity:0.95, fill:true, fillColor:'#000', fillOpacity:0};
+}
+function restyleAll(){ for(const r of recs.values()) r.layer.setStyle(styleFor(r)); }
+
+function ringStats(ring){
+  let a = 0, cx = 0, cy = 0;
+  for(let i = 0, j = ring.length - 1; i < ring.length; j = i++){
+    const f = ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+    a += f; cx += (ring[j][0] + ring[i][0]) * f; cy += (ring[j][1] + ring[i][1]) * f;
+  }
+  return a ? {area:Math.abs(a / 2), c:[cy / (3 * a), cx / (3 * a)]} : null;
+}
+function centroid(g){
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+  let best = null;
+  for(const p of polys){ if(!p[0] || p[0].length < 3) continue; const s = ringStats(p[0]); if(s && (!best || s.area > best.area)) best = s; }
+  return best ? best.c : null;
+}
+
+function addFeatures(c, feats){
+  const added = [];
+  const fresh = (feats || []).filter(f => {
+    if(!f || !f.geometry || !f.properties) return false;
+    const oid = f.properties[c.oid] ?? f.id; if(oid === undefined || oid === null) return false;
+    f.__key = c.slug + '|' + oid; f.__oid = oid;
+    return !recs.has(f.__key);
+  });
+  if(!fresh.length) return (feats || []).map(f => f && recs.get(f.__key)).filter(Boolean);
+  L.geoJSON({type:'FeatureCollection', features:fresh}, {
+    style:{color:'#ffab3d', weight:1.3, fill:true, fillOpacity:0},
+    onEachFeature(f, layer){
+      if(recs.has(f.__key) || !layer.getBounds) return;
+      const p = f.properties, ctr = centroid(f.geometry), b = layer.getBounds();
+      const rec = {key:f.__key, c, oid:f.__oid, layer, bounds:b,
+        center: ctr ? L.latLng(ctr[0], ctr[1]) : b.getCenter(),
+        owner: c.owner && p[c.owner] ? String(p[c.owner]).trim() : '',
+        acres: c.acres ? p[c.acres] : null,
+        pid: c.id && p[c.id] ? String(p[c.id]).trim() : ''};
+      recs.set(rec.key, rec); added.push(rec);
+      layer.setStyle(styleFor(rec));
+      layer.on('click', e => { L.DomEvent.stopPropagation(e); select(rec); });
+      parcelGroup.addLayer(layer);
+    }
+  });
+  return (feats || []).map(f => f && recs.get(f.__key)).filter(Boolean);
+}
+
+/* zoom-13 cell maths */
+const N = 2 ** CELL_Z;
+const lon2x = l => Math.floor((l + 180) / 360 * N);
+const lat2y = l => Math.floor((1 - Math.asinh(Math.tan(l * Math.PI / 180)) / Math.PI) / 2 * N);
+const x2lon = x => x / N * 360 - 180;
+const y2lat = y => 180 / Math.PI * Math.atan(Math.sinh(Math.PI * (1 - 2 * y / N)));
+
+const queue = []; let running = 0;
+function pump(){
+  while(running < 4 && queue.length){
+    const t = queue.pop(); running++;
+    loadCell(t).catch(() => { done.delete(t.key); failed = t.c.name; })
+      .finally(() => { running--; pump(); refreshStatus(); drawLabelsSoon(); });
+  }
+  refreshStatus();
+}
+async function loadCell(t){
+  const c = await getMeta(t.c);
+  const out = [...new Set([c.oid, c.id, c.owner, c.acres].filter(Boolean))].join(',');
+  const env = [x2lon(t.x), y2lat(t.y + 1), x2lon(t.x + 1), y2lat(t.y)].map(v => v.toFixed(6)).join(',');
+  for(let off = 0, pages = 0; pages < 8; pages++){
+    const qs = new URLSearchParams({where:'1=1', geometry:env, geometryType:'esriGeometryEnvelope', inSR:'4326',
+      spatialRel:'esriSpatialRelIntersects', outFields:out, outSR:'4326', geometryPrecision:'6',
+      resultOffset:String(off), resultRecordCount:String(c.page), f:'geojson'});
+    const j = await fetchJSON(c.url + '/query?' + qs);
+    const feats = j.features || [];
+    addFeatures(c, feats);
+    const more = j.exceededTransferLimit || (j.properties && j.properties.exceededTransferLimit);
+    if(!more || !feats.length) break;
+    off += feats.length;
+  }
+}
+function inBox(c, b){
+  if(!c.bbox) return true;
+  return !(c.bbox[0] > b.getNorth() || c.bbox[2] < b.getSouth() || c.bbox[1] > b.getEast() || c.bbox[3] < b.getWest());
+}
+function activeCounties(){ const b = map.getBounds(); return counties.filter(c => inBox(c, b)); }
+
+function loadView(){
+  const z = map.getZoom();
+  if(z < MIN_Z - 1){ if(map.hasLayer(parcelGroup)) map.removeLayer(parcelGroup); }
+  else if(!map.hasLayer(parcelGroup)) map.addLayer(parcelGroup);
+  if(z < MIN_Z){ queue.forEach(t => done.delete(t.key)); queue.length = 0; refreshStatus(); drawLabels(); return; }
+  if(recs.size > MAX_PARCELS){          // keep memory in check on long sessions
+    parcelGroup.clearLayers(); recs.clear(); done.clear(); selected = null; ownerSet = null; closeSheet();
+  }
+  const b = map.getBounds();
+  const x0 = lon2x(b.getWest()), x1 = lon2x(b.getEast()), y0 = lat2y(b.getNorth()), y1 = lat2y(b.getSouth());
+  for(let i = queue.length - 1; i >= 0; i--){   // drop queued cells that scrolled out of view
+    const t = queue[i]; if(t.x < x0 || t.x > x1 || t.y < y0 || t.y > y1){ done.delete(t.key); queue.splice(i, 1); }
+  }
+  for(const c of activeCounties()){
+    for(let x = x0; x <= x1; x++) for(let y = y0; y <= y1; y++){
+      if(c.bbox && (x2lon(x) > c.bbox[3] || x2lon(x + 1) < c.bbox[1] || y2lat(y + 1) > c.bbox[2] || y2lat(y) < c.bbox[0])) continue;
+      const key = c.slug + '|' + x + '|' + y;
+      if(done.has(key)) continue;
+      done.add(key); queue.push({key, c, x, y});
+    }
+  }
+  pump(); drawLabels();
+}
+
+/* ---------- owner names on the map ---------- */
+let showLabels = store.get('fl.labels', true), labelTimer = 0;
+function drawLabelsSoon(){ clearTimeout(labelTimer); labelTimer = setTimeout(drawLabels, 120); }
+function drawLabels(){
+  labelGroup.clearLayers();
+  if(!showLabels || map.getZoom() < LABEL_Z) return;
+  const b = map.getBounds(); let n = 0;
+  for(const r of recs.values()){
+    if(!r.owner || !b.intersects(r.bounds)) continue;
+    const a = map.latLngToContainerPoint(r.bounds.getNorthWest()), z = map.latLngToContainerPoint(r.bounds.getSouthEast());
+    const w = z.x - a.x, h = z.y - a.y;
+    if(w < 66 || h < 30) continue;
+    const ac = h > 46 ? fmtAc(r.acres) : '';
+    const html = '<div class="plabel" style="width:' + Math.round(Math.min(w - 10, 170)) + 'px">' + esc(r.owner) + (ac ? '<i>' + esc(ac) + '</i>' : '') + '</div>';
+    labelGroup.addLayer(L.marker(r.center, {interactive:false, keyboard:false, icon:L.divIcon({className:'lbl', html, iconSize:[0, 0]})}));
+    if(++n >= 260) break;
+  }
+}
+$('lblBtn').setAttribute('aria-pressed', String(showLabels));
+$('lblBtn').addEventListener('click', () => {
+  showLabels = !showLabels; store.set('fl.labels', showLabels);
+  $('lblBtn').setAttribute('aria-pressed', String(showLabels)); drawLabels();
+});
+
+/* ---------- status pill ---------- */
+let note = null;   // {text, warn, clear}
+function refreshStatus(){
+  const busy = running > 0 || queue.length > 0;
+  let text = '', warn = false, clear = false;
+  if(note){ text = note.text; warn = !!note.warn; clear = !!note.clear; }
+  else if(map.getZoom() < MIN_Z) text = 'Zoom in to see property lines';
+  else if(busy) text = 'Loading property lines…';
+  else if(failed){ text = 'Could not reach the ' + failed + ' parcel server. Move the map to retry.'; warn = true; }
+  else if(!activeCounties().length) text = 'No parcel layer here yet. Add one under Layers.';
+  $('pill').hidden = !text; $('pill').classList.toggle('warn', warn);
+  $('pillText').textContent = text; $('spin').hidden = !(busy && !note); $('pillX').hidden = !clear;
+}
+function flash(text, warn){ note = {text, warn}; refreshStatus(); setTimeout(() => { if(note && note.text === text){ note = null; refreshStatus(); } }, 4500); }
+$('pillX').addEventListener('click', () => { ownerSet = null; note = null; restyleAll(); refreshStatus(); });
+
+/* ---------- parcel sheet ---------- */
+function closeSheet(){ $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
+$('shClose').addEventListener('click', closeSheet);
+
+function pick(a, lc, names){
+  for(const n of names){ const k = lc[n.toLowerCase()]; if(k === undefined) continue; const v = a[k]; if(v !== null && v !== undefined && String(v).trim() !== '') return v; }
+  return null;
+}
+function show(c, name, v){
+  if(c.types && c.types[name] === 'esriFieldTypeDate' && typeof v === 'number') return new Date(v).toLocaleDateString();
+  return String(v).trim();
+}
+function row(dl, label, value){ if(value === null || value === undefined || String(value).trim() === '') return; dl.append(el('dt', '', label), el('dd', '', String(value))); }
+
+async function select(rec){
+  const prev = selected; selected = rec;
+  if(prev && recs.has(prev.key)) prev.layer.setStyle(styleFor(prev));
+  rec.layer.setStyle(styleFor(rec)); rec.layer.bringToFront();
+  $('results').hidden = true;
+  $('shTitle').textContent = rec.owner || 'Owner not listed';
+  const sub = $('shSub'); sub.textContent = '';
+  const bits = [fmtAc(rec.acres), rec.c.name].filter(Boolean).join(' · ');
+  if(rec.pid) sub.append(el('code', '', rec.pid), bits ? ' · ' : '');
+  sub.append(bits);
+  const body = $('shBody'); body.textContent = ''; body.append(el('p', 'fine', 'Loading the county record…'));
+  $('sheet').hidden = false;
+  let a = null;
+  try{
+    const qs = new URLSearchParams({objectIds:String(rec.oid), outFields:'*', returnGeometry:'false', f:'json'});
+    const j = await fetchJSON(rec.c.url + '/query?' + qs);
+    a = j.features && j.features[0] && j.features[0].attributes;
+  }catch(e){}
+  if(selected !== rec) return;
+  body.textContent = '';
+  const c = rec.c, dl = el('dl');
+  if(a){
+    const lc = {}; for(const k of Object.keys(a)) lc[k.toLowerCase()] = k;
+    const g = (...names) => pick(a, lc, names);
+    const owners = [g('owner1_name', c.owner || ''), g('owner2_name', 'owner2', 'ownername2'), g('owner3_name', 'owner3')].filter(Boolean).map(String);
+    if(owners.length){ $('shTitle').textContent = owners[0]; if(owners.length > 1) row(dl, 'Also on title', owners.slice(1).join('\n')); }
+    row(dl, 'Mailing address', [g('mailto_name'), g('mailto_address1', 'owner1_address1', 'owner_address', 'owneraddress', 'mail_address', 'mailaddress', 'mailingaddress', 'mail_addr', 'owner_addr'),
+      g('mailto_address2', 'owner1_address2'), g('mailto_csz', 'owner1_csz', 'owner_csz', 'mail_csz', 'mailcitystatezip')]
+      .filter(Boolean).map(String).filter((v, i, arr) => arr.indexOf(v) === i && v !== owners[0]).join('\n'));
+    row(dl, 'Site address', [c.addr ? g(c.addr) : null, g('site_csz')].filter(Boolean).join('\n'));
+    const gross = g('gross_acres', c.acres || ''), farm = g('farm_acres'), home = g('homesite_acres');
+    row(dl, 'Acres', [fmtAc(gross), Number(farm) > 0 ? fmtAc(farm) + ' farm' : '', Number(home) > 0 ? fmtAc(home) + ' homesite' : ''].filter(Boolean).join('\n'));
+    row(dl, 'Parcel number', g(c.id || '', 'pin', 'parcel_number'));
+    row(dl, 'Township', [g('township_name'), g('township')].filter(Boolean).join(' · '));
+    row(dl, 'Legal description', g('legal', 'legal_desc', 'legaldescription', 'legal_description', 'legal1'));
+    const saleDate = g('date_last_sale', 'date_of_sale', 'sale_date', 'saledate'), salePrice = fmtUsd(g('gross_sale_price', 'sale_price', 'saleprice'));
+    row(dl, 'Last sale', [saleDate ? show(c, lc[['date_last_sale','date_of_sale','sale_date','saledate'].find(n => lc[n] && a[lc[n]] === saleDate)] || '', saleDate) : '', salePrice].filter(Boolean).join(' · '));
+    row(dl, 'Deed document', g('document_no1', 'document_number', 'deed_doc'));
+    const tax = fmtUsd(g('taxbill_tax', 'tax_billed')), ty = g('taxbill_year');
+    row(dl, 'Property tax', tax ? tax + (ty ? ' (' + ty + ' bill)' : '') : '');
+    const av = ['farm_land', 'farm_building', 'non_farm_land', 'non_farm_building'].reduce((s, n) => s + (Number(g(n)) || 0), 0);
+    const ay = g('current_assessment_year');
+    row(dl, 'Assessed value', av > 0 ? fmtUsd(av) + (ay ? ' (' + ay + ')' : '') : '');
+  } else {
+    row(dl, 'Parcel number', rec.pid); row(dl, 'Acres', fmtAc(rec.acres));
+  }
+  body.append(dl);
+
+  const acts = el('div', 'acts');
+  if(rec.owner && c.owner){ const b = el('button', 'btn go', 'All parcels for this owner'); b.type = 'button'; b.addEventListener('click', () => ownerParcels(rec)); acts.append(b); }
+  const z = el('button', 'btn', 'Zoom to parcel'); z.type = 'button'; z.addEventListener('click', () => map.fitBounds(rec.bounds, fitOpts())); acts.append(z);
+  const cp = el('button', 'btn', 'Copy'); cp.type = 'button';
+  cp.addEventListener('click', () => {
+    const lines = [$('shTitle').textContent]; dl.querySelectorAll('dt').forEach(dt => lines.push(dt.textContent + ': ' + dt.nextElementSibling.textContent.replace(/\n/g, ', ')));
+    const done = ok => { cp.textContent = ok ? 'Copied' : 'Copy failed'; setTimeout(() => cp.textContent = 'Copy', 1600); };
+    try{ navigator.clipboard.writeText(lines.join('\n')).then(() => done(true), () => done(false)); }catch(e){ done(false); }
+  });
+  acts.append(cp);
+  const dir = el('a', 'btn', 'Directions'); dir.target = '_blank'; dir.rel = 'noopener';
+  dir.href = 'https://www.google.com/maps/dir/?api=1&destination=' + rec.center.lat.toFixed(6) + ',' + rec.center.lng.toFixed(6);
+  acts.append(dir); body.append(acts);
+
+  if(a){
+    const det = el('details'); det.append(el('summary', '', 'Everything in the county record'));
+    const all = el('dl');
+    for(const f of (c.fields || [])){
+      const v = a[f.name];
+      if(v === null || v === undefined || String(v).trim() === '' || f.type === 'esriFieldTypeGUID' || /^shape/i.test(f.name)) continue;
+      row(all, f.alias && f.alias !== f.name ? f.alias : f.name.replace(/_/g, ' '), show(c, f.name, v));
+    }
+    det.append(all); body.append(det);
+  } else body.append(el('p', 'fine', 'The full record did not load. Tap the parcel again to retry.'));
+  body.append(el('p', 'fine', 'Lines and owners come from the ' + c.name + ' assessor’s tax-parcel map. They are drawn for tax purposes and can sit several feet off a surveyed line.'));
+}
+const fitOpts = () => ({maxZoom:18, padding:[40, 40], paddingBottomRight: innerWidth < 820 ? [40, Math.round(innerHeight * 0.5)] : [40, 40]});
+const sqlStr = s => "'" + String(s).toUpperCase().replace(/'/g, "''") + "'";
+
+async function ownerParcels(rec){
+  const c = rec.c; note = {text:'Finding every parcel for this owner…'}; refreshStatus();
+  try{
+    let list = [];
+    for(let off = 0, pages = 0; pages < 5; pages++){
+      const qs = new URLSearchParams({where:'UPPER(' + c.owner + ') = ' + sqlStr(rec.owner), outFields:[...new Set([c.oid, c.id, c.owner, c.acres].filter(Boolean))].join(','),
+        outSR:'4326', geometryPrecision:'6', resultOffset:String(off), resultRecordCount:String(c.page), f:'geojson'});
+      const j = await fetchJSON(c.url + '/query?' + qs); const feats = j.features || [];
+      list = list.concat(addFeatures(c, feats));
+      if(!((j.properties && j.properties.exceededTransferLimit) || j.exceededTransferLimit) || !feats.length) break;
+      off += feats.length;
+    }
+    if(!list.length){ flash('No parcels came back for that owner.', true); return; }
+    ownerSet = new Set(list.map(r => r.key)); restyleAll();
+    const acres = list.reduce((s, r) => s + (Number(r.acres) || 0), 0);
+    let b = L.latLngBounds(list[0].bounds); list.forEach(r => b.extend(r.bounds));
+    if(!map.hasLayer(parcelGroup)) map.addLayer(parcelGroup);
+    map.fitBounds(b, fitOpts());
+    note = {text: list.length + (list.length === 1 ? ' parcel' : ' parcels') + (acres ? ' · ' + fmtAc(acres) : '') + ' in ' + c.name + ' · ' + rec.owner, clear:true};
+    refreshStatus();
+  }catch(e){ flash('The owner lookup did not go through. Try again.', true); }
+}
+
+/* ---------- search ---------- */
+$('searchForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('q').value.trim(), box = $('results');
+  if(q.length < 2){ box.hidden = true; return; }
+  $('q').blur(); box.hidden = false; box.textContent = ''; box.append(el('div', 'note', 'Searching…'));
+  const ctr = map.getCenter();
+  let targets = counties.filter(c => !c.bbox || (c.bbox[0] <= ctr.lat && c.bbox[2] >= ctr.lat && c.bbox[1] <= ctr.lng && c.bbox[3] >= ctr.lng));
+  if(!targets.length) targets = activeCounties();
+  targets = targets.slice(0, 4);
+  if(!targets.length){ box.textContent = ''; box.append(el('div', 'note', 'Move the map over a county with a parcel layer, then search.')); return; }
+  const like = "'%" + q.toUpperCase().replace(/'/g, "''").replace(/\s+/g, '%') + "%'";
+  const hits = []; let errs = 0;
+  await Promise.all(targets.map(async t => {
+    try{
+      const c = await getMeta(t);
+      const cols = [c.owner, c.id, c.addr].filter(Boolean); if(!cols.length) return;
+      const qs = new URLSearchParams({where:cols.map(f => 'UPPER(' + f + ') LIKE ' + like).join(' OR '),
+        outFields:[...new Set([c.oid, c.id, c.owner, c.acres, c.addr].filter(Boolean))].join(','),
+        outSR:'4326', geometryPrecision:'6', resultRecordCount:'40', f:'geojson'});
+      const j = await fetchJSON(c.url + '/query?' + qs);
+      const addr = new Map((j.features || []).map(f => [c.slug + '|' + (f.properties[c.oid] ?? f.id), c.addr ? f.properties[c.addr] : '']));
+      for(const r of addFeatures(c, j.features)) hits.push({r, addr:addr.get(r.key) || ''});
+    }catch(err){ errs++; }
+  }));
+  box.textContent = '';
+  if(!hits.length){ box.append(el('div', 'note', errs ? 'The parcel server did not answer. Try again.' : 'Nothing matched in ' + targets.map(t => t.name).join(', ') + '.')); return; }
+  hits.sort((x, y) => x.r.owner.localeCompare(y.r.owner));
+  for(const h of hits.slice(0, 60)){
+    const b = el('button', 'res'); b.type = 'button';
+    b.append(el('b', '', h.r.owner || 'Owner not listed'), el('span', '', [h.r.pid, fmtAc(h.r.acres), String(h.addr || '').trim(), h.r.c.name].filter(Boolean).join(' · ')));
+    b.addEventListener('click', () => { if(!map.hasLayer(parcelGroup)) map.addLayer(parcelGroup); map.fitBounds(h.r.bounds, fitOpts()); select(h.r); });
+    box.append(b);
+  }
+  if(hits.length >= 40) box.append(el('div', 'note', 'Showing the first matches. Add more of the name to narrow it.'));
+});
+$('q').addEventListener('input', () => { if(!$('q').value) $('results').hidden = true; });
+
+/* ---------- my location ---------- */
+let locOn = false, locDot = null, locRing = null;
+$('locBtn').addEventListener('click', () => {
+  locOn = !locOn; $('locBtn').setAttribute('aria-pressed', String(locOn));
+  if(locOn) map.locate({watch:true, setView:true, maxZoom:17, enableHighAccuracy:true});
+  else { map.stopLocate(); if(locDot){ map.removeLayer(locDot); map.removeLayer(locRing); locDot = locRing = null; } }
+});
+map.on('locationfound', e => {
+  if(!locDot){
+    locRing = L.circle(e.latlng, {radius:e.accuracy, color:'#4aa3ff', weight:1, fillOpacity:0.12, interactive:false}).addTo(map);
+    locDot = L.circleMarker(e.latlng, {radius:7, color:'#fff', weight:2, fillColor:'#2b8cff', fillOpacity:1, interactive:false}).addTo(map);
+  } else { locDot.setLatLng(e.latlng); locRing.setLatLng(e.latlng).setRadius(e.accuracy); }
+});
+map.on('locationerror', () => {
+  locOn = false; $('locBtn').setAttribute('aria-pressed', 'false'); map.stopLocate();
+  flash('Location is off or blocked for this page. Browsers share it only when you allow it.', true);
+});
+
+/* ---------- layers panel ---------- */
+$('layBtn').addEventListener('click', () => {
+  closeSheet();
+  $('shTitle').textContent = 'Parcel layers'; $('shSub').textContent = REGISTRY.length + ' Illinois counties built in';
+  const body = $('shBody'); body.textContent = '';
+  const wrap = el('div', 'layers');
+  wrap.append(el('p', 'fine', 'Counties load on their own as you move the map. To cover somewhere else, paste the address of a public ArcGIS parcel layer. It ends in /FeatureServer/0 or /MapServer/0.'));
+  const inp = el('input'); inp.id = 'layerUrl'; inp.type = 'url'; inp.placeholder = 'https://…/FeatureServer/0'; inp.setAttribute('aria-label', 'Parcel layer address');
+  const add = el('button', 'btn go', 'Add layer'); add.type = 'button';
+  const msg = el('p', 'fine', ''); const ul = el('ul');
+  const paint = () => {
+    ul.textContent = '';
+    for(const c of counties.filter(c => c.custom)){
+      const li = el('li'); li.append(el('span', '', c.url));
+      const rm = el('button', 'btn', 'Remove'); rm.type = 'button'; rm.style.marginLeft = 'auto';
+      rm.addEventListener('click', () => { counties.splice(counties.indexOf(c), 1); store.set('fl.custom', counties.filter(c => c.custom).map(c => c.url)); paint(); });
+      li.append(rm); ul.append(li);
+    }
+  };
+  add.addEventListener('click', async () => {
+    const u = inp.value.trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+    if(!/^https:\/\/.+\/(FeatureServer|MapServer)\/\d+$/i.test(u)){ msg.textContent = 'That does not look like a layer address. It should start with https:// and end in /FeatureServer/0 or /MapServer/0.'; return; }
+    if(counties.some(c => c.url === u)){ msg.textContent = 'That layer is already loaded.'; return; }
+    const c = {slug:'custom:' + u, name:'Added layer', url:u, custom:true}; msg.textContent = 'Checking the layer…';
+    try{
+      await getMeta(c);
+      counties.push(c); store.set('fl.custom', counties.filter(c => c.custom).map(c => c.url)); inp.value = ''; paint();
+      msg.textContent = 'Added “' + c.name + '”. ' + (c.owner ? 'Owner names found.' : 'This layer has no owner column, so only lines will show.'); loadView();
+    }catch(e){ msg.textContent = 'That server did not answer as a public parcel layer. Check the address, or the layer may need a login.'; }
+  });
+  wrap.append(inp, add, msg, ul); paint(); body.append(wrap);
+  $('sheet').hidden = false;
+});
+
+/* ---------- wiring ---------- */
+map.on('moveend', () => {
+  const c = map.getCenter(); store.set('fl.view', {lat:+c.lat.toFixed(5), lng:+c.lng.toFixed(5), z:map.getZoom()});
+  failed = ''; loadView();
+});
+map.on('click', () => { $('results').hidden = true; });
+setBase(store.get('fl.base', 'hybrid'));
+loadView();
+</script>
+</body>
+</html>
