@@ -94,6 +94,31 @@ dd{overflow-wrap:anywhere;white-space:pre-line;font-variant-numeric:tabular-nums
 details{margin-top:10px}
 summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 .fine{color:var(--ink-2);font-size:12px;margin:12px 0 0}
+/* ---------- marks and drawing ---------- */
+.bar{position:absolute;z-index:1050;left:50%;transform:translateX(-50%);bottom:calc(26px + var(--sab));background:var(--panel);border:1px solid var(--stake);
+  border-radius:14px;padding:8px 10px;box-shadow:0 4px 18px #0007;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;
+  width:max-content;max-width:calc(100% - 24px);font-weight:600}
+.bar span{padding:0 4px;font-variant-numeric:tabular-nums}
+.form label{display:block;color:var(--ink-2);font-size:12px;letter-spacing:.04em;text-transform:uppercase;margin:12px 0 5px}
+.form input[type=text],.form textarea{width:100%;background:var(--panel-2);border:1px solid var(--rule);border-radius:8px;padding:9px 10px;font:inherit;font-size:16px;color:inherit}
+.form textarea{min-height:60px;resize:vertical;display:block}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--rule);background:var(--panel-2);border-radius:999px;padding:6px 11px;font-weight:600;font-size:13px}
+.chip[aria-pressed="true"]{background:var(--stake);border-color:var(--stake);color:#22140a}
+.sw{width:34px;height:34px;border-radius:50%;border:2px solid var(--rule)}
+.sw[aria-pressed="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--ink)}
+.check{display:flex;gap:8px;align-items:center;margin-top:14px}
+.check input{width:20px;height:20px;flex:none}
+.mk{display:grid;place-items:center}
+.mkdot{width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 5px #000a;display:grid;place-items:center;font:800 12px/1 var(--font);color:#14202b}
+.mkname,.lnname{position:absolute;white-space:nowrap;font:700 11px/1.2 var(--font);color:#fff;background:#14202bd9;padding:2px 6px;border-radius:6px;pointer-events:none}
+.mkname{top:100%;left:50%;transform:translate(-50%,1px)}
+.lnname{transform:translate(-50%,-50%)}
+.aim.leaflet-container,.aim .leaflet-interactive{cursor:crosshair}
+.h3{font-size:13px;font-weight:700;margin:14px 0 2px}
+.mlist{list-style:none;margin:6px 0;padding:0}
+.mlist button{display:flex;gap:9px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--rule);background:transparent;padding:10px 0;overflow-wrap:anywhere}
+.mlist i{width:12px;height:12px;border-radius:50%;flex:none;border:1px solid #fff8}
 .layers input{width:100%;background:var(--panel-2);border:1px solid var(--rule);border-radius:8px;padding:9px 10px;font-size:16px;margin:6px 0}
 .layers li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 .layers ul{list-style:none;margin:6px 0;padding:0}
@@ -139,12 +164,19 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
   </button>
   <button class="tool" id="lblBtn" type="button" aria-pressed="true" aria-label="Owner names on the map" title="Owner names on the map">Aa</button>
-  <button class="tool" id="layBtn" type="button" aria-label="Parcel layers" title="Parcel layers">
+  <button class="tool" id="markBtn" type="button" aria-pressed="false" aria-label="Drop a mark" title="Drop a mark">
+    <svg viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-11a7 7 0 0 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+  </button>
+  <button class="tool" id="drawBtn" type="button" aria-pressed="false" aria-label="Draw a line" title="Draw a line">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="m6.6 16.7 3.9-2.7 3-4 3.9-2.7"/></svg>
+  </button>
+  <button class="tool" id="layBtn" type="button" aria-label="Marks and layers" title="Marks and layers">
     <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
   </button>
 </div>
 
 <div class="pill" id="pill" hidden><div class="spin" id="spin" hidden></div><span id="pillText"></span><button type="button" id="pillX" hidden>Clear</button></div>
+<div class="bar" id="bar" hidden><span id="barText"></span><button type="button" class="btn" id="barUndo" hidden>Undo</button><button type="button" class="btn go" id="barDone" hidden>Finish</button><button type="button" class="btn" id="barCancel">Cancel</button></div>
 
 <section class="sheet" id="sheet" hidden aria-live="polite">
   <header>
@@ -167,6 +199,7 @@ const MIN_Z = 14;       // property lines load from this zoom in
 const LABEL_Z = 15;     // owner names appear from this zoom in
 const MAX_PARCELS = 14000;
 const $ = id => document.getElementById(id);
+let mode = null, editing = null;   // mode: 'mark' or 'draw' while a tool is active; editing: the mark open in the sheet
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
@@ -299,7 +332,7 @@ function addFeatures(c, feats){
         pid: c.id && p[c.id] ? String(p[c.id]).trim() : ''};
       recs.set(rec.key, rec); added.push(rec);
       layer.setStyle(styleFor(rec));
-      layer.on('click', e => { L.DomEvent.stopPropagation(e); select(rec); });
+      layer.on('click', e => { L.DomEvent.stopPropagation(e); if(mode){ tap(e.latlng); return; } select(rec); });
       parcelGroup.addLayer(layer);
       if(c.fallback) layer.bringToBack();
     }
@@ -408,14 +441,14 @@ function refreshStatus(){
   else if(busy) text = 'Loading property lines…';
   else if(failed){ text = 'Could not reach the parcel server for ' + failed + '. Move the map to retry.'; warn = true; }
   else if(!activeCounties().length) text = 'No parcel layer here yet. Add one under Layers.';
-  $('pill').hidden = !text; $('pill').classList.toggle('warn', warn);
+  $('pill').hidden = !text || !!mode; $('pill').classList.toggle('warn', warn);
   $('pillText').textContent = text; $('spin').hidden = !(busy && !note); $('pillX').hidden = !clear;
 }
 function flash(text, warn){ note = {text, warn}; refreshStatus(); setTimeout(() => { if(note && note.text === text){ note = null; refreshStatus(); } }, 4500); }
 $('pillX').addEventListener('click', () => { ownerSet = null; note = null; restyleAll(); refreshStatus(); });
 
 /* ---------- parcel sheet ---------- */
-function closeSheet(){ $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
+function closeSheet(){ endEdit(); $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
 $('shClose').addEventListener('click', closeSheet);
 
 function pick(a, lc, names){
@@ -429,6 +462,7 @@ function show(c, name, v){
 function row(dl, label, value){ if(value === null || value === undefined || String(value).trim() === '') return; dl.append(el('dt', '', label), el('dd', '', String(value))); }
 
 async function select(rec){
+  endEdit();
   const prev = selected; selected = rec;
   if(prev && recs.has(prev.key)) prev.layer.setStyle(styleFor(prev));
   rec.layer.setStyle(styleFor(rec)); rec.layer.bringToFront();
@@ -588,9 +622,11 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Parcel layers'; $('shSub').textContent = REGISTRY.length + ' built in across Illinois, Indiana and Kentucky · version 3';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 4';
   const body = $('shBody'); body.textContent = '';
+  body.append(marksPanel());
   const wrap = el('div', 'layers');
+  wrap.append(el('div', 'h3', 'Parcel layers'));
   wrap.append(el('p', 'fine', 'Counties load on their own as you move the map. To cover somewhere else, paste the address of a public ArcGIS parcel layer. It ends in /FeatureServer/0 or /MapServer/0.'));
   const inp = el('input'); inp.id = 'layerUrl'; inp.type = 'url'; inp.placeholder = 'https://…/FeatureServer/0'; inp.setAttribute('aria-label', 'Parcel layer address');
   const add = el('button', 'btn go', 'Add layer'); add.type = 'button';
@@ -619,12 +655,256 @@ $('layBtn').addEventListener('click', () => {
   $('sheet').hidden = false;
 });
 
+/* ---------- my marks: points and drawn lines, saved in this browser ---------- */
+const COLORS = ['#ff5a36', '#ffd60a', '#34d058', '#3b9dff', '#c77dff', '#ffffff'];
+const COLOR_NAMES = ['Red', 'Yellow', 'Green', 'Blue', 'Purple', 'White'];
+const KINDS = ['Deer stand', 'Blind', 'Feeder', 'Trail camera', 'Gate', 'Parking', 'Food plot', 'Other'];
+map.createPane('marks').style.zIndex = 450;
+const markSvg = L.svg({pane:'marks'});
+const markLayers = new Map();      // mark id -> its map layers
+const okColor = c => /^#[0-9a-f]{6}$/i.test(c) ? c : COLORS[0];
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function cleanMark(m){
+  if(!m || (m.type !== 'pt' && m.type !== 'ln') || !Array.isArray(m.pts)) return null;
+  const pts = m.pts.filter(p => Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number' && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180)
+    .map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]).slice(0, 2000);
+  if(pts.length < (m.type === 'pt' ? 1 : 2)) return null;
+  return {id: typeof m.id === 'string' && m.id ? m.id.slice(0, 40) : newId(), type:m.type, pts: m.type === 'pt' ? [pts[0]] : pts,
+    name:String(m.name || '').slice(0, 60), kind: KINDS.includes(m.kind) ? m.kind : 'Other', color:okColor(m.color),
+    notes:String(m.notes || '').slice(0, 500), closed: m.type === 'ln' && !!m.closed};
+}
+let marks = [];
+{ const raw = store.get('fl.marks', []); if(Array.isArray(raw)) marks = raw.map(cleanMark).filter(Boolean); }
+let askedPersist = false, editSub = null;
+function saveMarks(){
+  try{ localStorage.setItem('fl.marks', JSON.stringify(marks)); }
+  catch(e){ flash('This browser is not letting the app save, so marks will be gone when you close it.', true); return; }
+  if(!askedPersist){ askedPersist = true; try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }catch(e){} }
+}
+
+function lineLen(pts, closed){
+  let d = 0; for(let i = 1; i < pts.length; i++) d += map.distance(pts[i - 1], pts[i]);
+  if(closed && pts.length > 2) d += map.distance(pts[pts.length - 1], pts[0]);
+  return d;
+}
+const fmtDist = m => { const ft = m * 3.28084; return ft < 1000 ? Math.round(ft).toLocaleString() + ' ft' : (ft / 5280).toFixed(2) + ' mi'; };
+function shapeAcres(pts){
+  const o = pts[0], kx = 111320 * Math.cos(o[0] * Math.PI / 180), ky = 110574;
+  let a = 0;
+  for(let i = 0, j = pts.length - 1; i < pts.length; j = i++)
+    a += (pts[j][1] - o[1]) * kx * (pts[i][0] - o[0]) * ky - (pts[i][1] - o[1]) * kx * (pts[j][0] - o[0]) * ky;
+  return Math.abs(a / 2) / 4046.8564;
+}
+const markMeasure = m => fmtDist(lineLen(m.pts, m.closed)) + (m.closed && m.pts.length > 2 ? ' · ' + shapeAcres(m.pts).toLocaleString(undefined, {maximumFractionDigits:2}) + ' ac' : '');
+function labelPoint(m){
+  if(m.closed) return [m.pts.reduce((s, p) => s + p[0], 0) / m.pts.length, m.pts.reduce((s, p) => s + p[1], 0) / m.pts.length];
+  let half = lineLen(m.pts) / 2;
+  for(let i = 1; i < m.pts.length; i++){
+    const d = map.distance(m.pts[i - 1], m.pts[i]);
+    if(d >= half && d > 0){ const t = half / d; return [m.pts[i - 1][0] + (m.pts[i][0] - m.pts[i - 1][0]) * t, m.pts[i - 1][1] + (m.pts[i][1] - m.pts[i - 1][1]) * t]; }
+    half -= d;
+  }
+  return m.pts[0];
+}
+function removeMarkLayers(id){ for(const l of markLayers.get(id) || []) map.removeLayer(l); markLayers.delete(id); }
+function drawMark(m){
+  removeMarkLayers(m.id);
+  const ls = [], onTap = e => { L.DomEvent.stopPropagation(e); if(mode) tap(e.latlng); else editMark(m); };
+  if(m.type === 'pt'){
+    const html = '<span class="mkdot" style="background:' + okColor(m.color) + '">' + esc(m.kind.charAt(0)) + '</span><span class="mkname">' + esc(m.name || m.kind) + '</span>';
+    const mk = L.marker(m.pts[0], {icon:L.divIcon({className:'mk', html, iconSize:[30, 30], iconAnchor:[15, 15]}), keyboard:false, draggable: editing === m, zIndexOffset:500});
+    mk.on('click', onTap);
+    mk.on('dragend', () => { const p = mk.getLatLng(); m.pts = [[+p.lat.toFixed(6), +p.lng.toFixed(6)]]; saveMarks(); if(editSub) editSub(); });
+    ls.push(mk);
+  } else {
+    const shape = m.closed ? L.polygon : L.polyline;
+    ls.push(shape(m.pts, {renderer:markSvg, pane:'marks', color:okColor(m.color), weight:4, opacity:0.95, fill:m.closed, fillOpacity:0.15, interactive:false}));
+    const hit = shape(m.pts, {renderer:markSvg, pane:'marks', color:'#000', opacity:0, weight:24, fill:false});   // wide invisible line: an easier tap target
+    hit.on('click', onTap); ls.push(hit);
+    ls.push(L.marker(labelPoint(m), {interactive:false, keyboard:false, icon:L.divIcon({className:'lbl', html:'<span class="lnname">' + esc((m.name ? m.name + ' · ' : '') + markMeasure(m)) + '</span>', iconSize:[0, 0]})}));
+  }
+  for(const l of ls) l.addTo(map);
+  markLayers.set(m.id, ls);
+}
+function endEdit(){ if(!editing) return; const m = editing; editing = null; editSub = null; if(marks.includes(m)) drawMark(m); }
+
+/* tools: drop a mark, draw a line */
+let draft = [];
+const draftGroup = L.layerGroup().addTo(map);
+function redrawDraft(){
+  draftGroup.clearLayers();
+  if(draft.length > 1) draftGroup.addLayer(L.polyline(draft, {renderer:markSvg, pane:'marks', color:'#fff', weight:3, dashArray:'6 6', interactive:false}));
+  for(const p of draft) draftGroup.addLayer(L.circleMarker(p, {renderer:markSvg, pane:'marks', radius:5, color:'#14202b', weight:2, fillColor:'#fff', fillOpacity:1, interactive:false}));
+}
+function paintBar(){
+  $('bar').hidden = !mode; if(!mode) return;
+  $('barText').textContent = mode === 'mark' ? 'Tap the map where the mark goes'
+    : !draft.length ? 'Tap the map to start the line' : draft.length === 1 ? 'Tap the next point' : fmtDist(lineLen(draft)) + ' · ' + draft.length + ' points';
+  $('barUndo').hidden = !(mode === 'draw' && draft.length);
+  $('barDone').hidden = !(mode === 'draw' && draft.length > 1);
+}
+function setMode(m){
+  if(m){ closeSheet(); $('results').hidden = true; }
+  mode = m; draft = []; redrawDraft();
+  $('markBtn').setAttribute('aria-pressed', String(m === 'mark')); $('drawBtn').setAttribute('aria-pressed', String(m === 'draw'));
+  $('map').classList.toggle('aim', !!m);
+  if(m) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+  paintBar(); refreshStatus();
+}
+function tap(ll){
+  const p = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)];
+  if(mode === 'mark'){
+    const k = store.get('fl.kind', KINDS[0]);
+    const m = {id:newId(), type:'pt', pts:[p], name:'', kind: KINDS.includes(k) ? k : KINDS[0], color:okColor(store.get('fl.color', COLORS[0])), notes:'', closed:false};
+    marks.push(m); saveMarks(); setMode(null); editMark(m, true);
+  } else if(mode === 'draw'){ draft.push(p); redrawDraft(); paintBar(); }
+}
+$('markBtn').addEventListener('click', () => setMode(mode === 'mark' ? null : 'mark'));
+$('drawBtn').addEventListener('click', () => setMode(mode === 'draw' ? null : 'draw'));
+$('barCancel').addEventListener('click', () => setMode(null));
+$('barUndo').addEventListener('click', () => { draft.pop(); redrawDraft(); paintBar(); });
+$('barDone').addEventListener('click', () => {
+  if(draft.length < 2) return;
+  const m = {id:newId(), type:'ln', pts:draft.slice(), name:'', kind:'Other', color:okColor(store.get('fl.lineColor', COLORS[1])), notes:'', closed:false};
+  marks.push(m); saveMarks(); setMode(null); editMark(m, true);
+});
+document.addEventListener('keydown', e => { if(e.key === 'Escape' && mode) setMode(null); });
+
+function editMark(m, isNew){
+  closeSheet(); editing = m; drawMark(m);
+  const isPt = m.type === 'pt';
+  $('shTitle').textContent = isPt ? (isNew ? 'New mark' : 'Mark') : (isNew ? 'New line' : 'Line');
+  const sub = () => { $('shSub').textContent = isPt ? m.pts[0][0].toFixed(5) + ', ' + m.pts[0][1].toFixed(5) : markMeasure(m); };
+  sub(); editSub = sub;
+  const changed = () => { saveMarks(); drawMark(m); sub(); };
+  const body = $('shBody'); body.textContent = '';
+  const f = el('div', 'form');
+  const press = (btns, on) => btns.forEach(b => b.setAttribute('aria-pressed', String(b === on)));
+
+  const nameL = el('label', '', 'Name'); nameL.htmlFor = 'mkName';
+  const name = el('input'); name.id = 'mkName'; name.type = 'text'; name.maxLength = 60; name.autocomplete = 'off';
+  name.value = m.name; name.placeholder = isPt ? m.kind : 'Fence, trail, food plot…';
+  name.addEventListener('input', () => { m.name = name.value; changed(); });
+  f.append(nameL, name);
+
+  if(isPt){
+    f.append(el('label', '', 'Type'));
+    const row = el('div', 'chips'), btns = [];
+    for(const k of KINDS){
+      const b = el('button', 'chip', k); b.type = 'button'; b.setAttribute('aria-pressed', String(m.kind === k)); btns.push(b);
+      b.addEventListener('click', () => { m.kind = k; store.set('fl.kind', k); name.placeholder = k; press(btns, b); changed(); });
+      row.append(b);
+    }
+    f.append(row);
+  }
+  f.append(el('label', '', 'Color'));
+  const sws = el('div', 'chips'), swBtns = [];
+  COLORS.forEach((c, i) => {
+    const b = el('button', 'sw'); b.type = 'button'; b.style.background = c; b.setAttribute('aria-label', COLOR_NAMES[i]); b.setAttribute('aria-pressed', String(m.color === c)); swBtns.push(b);
+    b.addEventListener('click', () => { m.color = c; store.set(isPt ? 'fl.color' : 'fl.lineColor', c); press(swBtns, b); changed(); });
+    sws.append(b);
+  });
+  f.append(sws);
+  if(!isPt && m.pts.length > 2){
+    const lab = el('label', 'check'); lab.style.textTransform = 'none'; lab.style.letterSpacing = '0'; lab.style.fontSize = '14px'; lab.style.color = 'inherit';
+    const cb = el('input'); cb.type = 'checkbox'; cb.id = 'mkClosed'; cb.checked = m.closed;
+    cb.addEventListener('change', () => { m.closed = cb.checked; changed(); });
+    lab.append(cb, el('span', '', 'Close the shape and show acres')); f.append(lab);
+  }
+  const notesL = el('label', '', 'Notes'); notesL.htmlFor = 'mkNotes';
+  const notes = el('textarea'); notes.id = 'mkNotes'; notes.maxLength = 500; notes.value = m.notes;
+  notes.addEventListener('input', () => { m.notes = notes.value; saveMarks(); });
+  f.append(notesL, notes);
+
+  const acts = el('div', 'acts');
+  const ok = el('button', 'btn go', 'Done'); ok.type = 'button'; ok.addEventListener('click', closeSheet); acts.append(ok);
+  if(isPt){
+    const dir = el('a', 'btn', 'Directions'); dir.target = '_blank'; dir.rel = 'noopener';
+    dir.addEventListener('click', () => { dir.href = 'https://www.google.com/maps/dir/?api=1&destination=' + m.pts[0][0] + ',' + m.pts[0][1]; });
+    dir.href = 'https://www.google.com/maps/dir/?api=1&destination=' + m.pts[0][0] + ',' + m.pts[0][1];
+    acts.append(dir);
+  } else {
+    const z = el('button', 'btn', 'Zoom to line'); z.type = 'button'; z.addEventListener('click', () => map.fitBounds(L.latLngBounds(m.pts), fitOpts())); acts.append(z);
+  }
+  const del = el('button', 'btn', 'Delete'); del.type = 'button'; let armed = false;
+  del.addEventListener('click', () => {
+    if(!armed){ armed = true; del.textContent = 'Tap again to delete'; del.style.borderColor = 'var(--danger)'; del.style.color = 'var(--danger)'; return; }
+    marks = marks.filter(x => x !== m); saveMarks(); removeMarkLayers(m.id); closeSheet();
+  });
+  acts.append(del); f.append(acts);
+  f.append(el('p', 'fine', (isPt ? 'Drag the mark on the map to move it. ' : 'To change the shape, delete the line and draw it again. ') + 'Changes save as you make them, on this device only.'));
+  body.append(f);
+  $('sheet').hidden = false;
+  if(isPt){   // keep the mark clear of the sheet so it can be seen and dragged
+    const pt = map.latLngToContainerPoint(m.pts[0]);
+    if(innerWidth < 820){ const lim = innerHeight * 0.28; if(pt.y > lim) map.panBy([0, pt.y - lim]); }
+    else if(pt.x < 420) map.panBy([pt.x - 520, 0]);
+  }
+}
+
+function restoreMarks(text){
+  let j; try{ j = JSON.parse(text); }catch(e){ return -1; }
+  const arr = Array.isArray(j) ? j : j && Array.isArray(j.marks) ? j.marks : null; if(!arr) return -1;
+  const got = arr.map(cleanMark).filter(Boolean); if(!got.length) return 0;
+  for(const m of got){ const i = marks.findIndex(x => x.id === m.id); if(i >= 0){ removeMarkLayers(m.id); marks[i] = m; } else marks.push(m); }
+  marks = marks.slice(0, 3000); saveMarks(); for(const m of marks) drawMark(m);
+  return got.length;
+}
+function marksPanel(){
+  const box = el('div', 'layers');
+  box.append(el('div', 'h3', 'My marks'));
+  if(!marks.length) box.append(el('p', 'fine', 'Nothing marked yet. Use the pin button to drop a mark, or the line button to draw.'));
+  const ul = el('ul', 'mlist');
+  for(const m of marks){
+    const li = el('li'), b = el('button'), dot = el('i'); b.type = 'button'; dot.style.background = okColor(m.color);
+    b.append(dot, el('span', '', m.type === 'pt' ? (m.name ? m.name + ' · ' + m.kind : m.kind) : (m.name || 'Line') + ' · ' + markMeasure(m)));
+    b.addEventListener('click', () => {
+      const cur = marks.find(x => x.id === m.id); if(!cur) return;
+      if(cur.type === 'pt') map.setView(cur.pts[0], Math.max(map.getZoom(), 16)); else map.fitBounds(L.latLngBounds(cur.pts), fitOpts());
+      editMark(cur);
+    });
+    li.append(b); ul.append(li);
+  }
+  box.append(ul);
+  const msg = el('p', 'fine', '');
+  const payload = () => JSON.stringify({app:'Fenceline', saved:new Date().toISOString(), marks});
+  const acts = el('div', 'acts');
+  const bk = el('button', 'btn', 'Backup file'); bk.type = 'button';
+  bk.addEventListener('click', () => {
+    try{
+      const a = document.createElement('a'), url = URL.createObjectURL(new Blob([payload()], {type:'application/json'}));
+      a.href = url; a.download = 'fenceline-marks-' + new Date().toISOString().slice(0, 10) + '.json'; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      msg.textContent = 'Backup file made. Look for it in your downloads or the save prompt.';
+    }catch(e){ msg.textContent = 'This browser blocked the file. Use Copy backup instead.'; }
+  });
+  const cp = el('button', 'btn', 'Copy backup'); cp.type = 'button';
+  cp.addEventListener('click', () => {
+    const say = ok => { msg.textContent = ok ? 'Backup copied. Paste it into a note or an email to yourself.' : 'Copy was blocked by this browser.'; };
+    try{ navigator.clipboard.writeText(payload()).then(() => say(true), () => say(false)); }catch(e){ say(false); }
+  });
+  const file = el('input'); file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true; file.id = 'mkFile';
+  const done = n => { if(n > 0){ $('layBtn').click(); flash(n + (n === 1 ? ' mark' : ' marks') + ' restored.'); } else msg.textContent = n === 0 ? 'That backup has no marks in it.' : 'That is not a Fenceline backup.'; };
+  file.addEventListener('change', () => { const f = file.files && file.files[0]; if(!f) return; const r = new FileReader(); r.onload = () => done(restoreMarks(String(r.result))); r.onerror = () => done(-1); r.readAsText(f); });
+  const rs = el('button', 'btn', 'Restore from file'); rs.type = 'button'; rs.addEventListener('click', () => file.click());
+  if(marks.length) acts.append(bk, cp);
+  acts.append(rs, file); box.append(acts);
+  const det = el('details'); det.append(el('summary', '', 'Restore from copied backup text'));
+  const ta = el('textarea'); ta.id = 'mkPaste'; ta.setAttribute('aria-label', 'Backup text'); ta.placeholder = 'Paste backup text here';
+  ta.style.cssText = 'width:100%;min-height:70px;background:var(--panel-2);border:1px solid var(--rule);border-radius:8px;padding:8px;font:inherit;font-size:16px;color:inherit';
+  const go = el('button', 'btn', 'Restore'); go.type = 'button'; go.style.marginTop = '8px'; go.addEventListener('click', () => done(restoreMarks(ta.value)));
+  det.append(ta, go); box.append(det, msg);
+  box.append(el('p', 'fine', 'Marks are kept in this browser on this device. They do not sync to your other devices, and clearing website data erases them, so make a backup now and then.'));
+  return box;
+}
+for(const m of marks) drawMark(m);
+
 /* ---------- wiring ---------- */
 map.on('moveend', () => {
   const c = map.getCenter(); store.set('fl.view', {lat:+c.lat.toFixed(5), lng:+c.lng.toFixed(5), z:map.getZoom()});
   failed = ''; loadView();
 });
-map.on('click', () => { $('results').hidden = true; });
+map.on('click', e => { $('results').hidden = true; if(mode) tap(e.latlng); });
 setBase(store.get('fl.base', 'hybrid'));
 loadView();
 </script>
