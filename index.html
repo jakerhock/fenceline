@@ -298,17 +298,18 @@ bases.hybrid = [bases.sat[0],
   L.tileLayer(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:21}),
   L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:21})];
 /* Second photo source for when Esri's picture is cloudy or stale: USDA/USGS aerial photos, flown by airplane on clear days.
-   Fast pre-cut tiles to zoom 16, then full-detail images cut on request. */
+   Fast pre-cut tiles show at once; from zoom 17 in, full-detail images cut on request load over them. */
 const R3857 = 20037508.342789244;
-const UsgsPhoto = L.TileLayer.extend({
+const usgsFast = L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+  {maxNativeZoom:16, maxZoom:21, attribution:'Aerial photos: USDA NAIP, USGS The National Map'});
+const UsgsSharp = L.TileLayer.extend({       // 512-pixel pieces, so a screen needs a quarter as many requests
   getTileUrl(c){
-    if(c.z <= 16) return 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/' + c.z + '/' + c.y + '/' + c.x;
-    const s = 2 * R3857 / 2 ** c.z, b = [c.x * s - R3857, R3857 - (c.y + 1) * s, (c.x + 1) * s - R3857, R3857 - c.y * s].map(v => v.toFixed(2)).join(',');
-    return 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?bbox=' + b + '&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image';
+    const s = 2 * R3857 / 2 ** (c.z - 1), b = [c.x * s - R3857, R3857 - (c.y + 1) * s, (c.x + 1) * s - R3857, R3857 - c.y * s].map(v => v.toFixed(2)).join(',');
+    return 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?bbox=' + b + '&bboxSR=3857&imageSR=3857&size=512,512&format=jpg&f=image';
   }
 });
 const esriPhoto = bases.sat[0];
-const usgsPhoto = new UsgsPhoto('', {maxNativeZoom:18, maxZoom:21, attribution:'Aerial photos: USDA NAIP, USGS The National Map'});
+const usgsPhoto = L.layerGroup([usgsFast, new UsgsSharp('', {minZoom:17, maxNativeZoom:18, maxZoom:21, tileSize:512, zoomOffset:-1})]);
 let photo = store.get('fl.photo', 'esri') === 'usgs' ? 'usgs' : 'esri';
 if(photo === 'usgs') bases.sat[0] = bases.hybrid[0] = usgsPhoto;
 let base = null;
@@ -678,7 +679,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 10';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 11';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
