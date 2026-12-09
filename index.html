@@ -184,6 +184,9 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
   <button class="tool" id="markBtn" type="button" aria-pressed="false" aria-label="Drop a mark" title="Drop a mark">
     <svg viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-11a7 7 0 0 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
   </button>
+  <button class="tool" id="windBtn" type="button" aria-pressed="false" aria-label="Check the wind" title="Check the wind">
+    <svg viewBox="0 0 24 24"><path d="M3 9h10.5a2.75 2.75 0 1 0-2.6-3.6M3 13h15a2.75 2.75 0 1 1-2.6 3.6M3 17h7"/></svg>
+  </button>
   <button class="tool" id="drawBtn" type="button" aria-pressed="false" aria-label="Draw a line" title="Draw a line">
     <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="m6.6 16.7 3.9-2.7 3-4 3.9-2.7"/></svg>
   </button>
@@ -471,7 +474,7 @@ function flash(text, warn){ note = {text, warn}; refreshStatus(); setTimeout(() 
 $('pillX').addEventListener('click', () => { ownerSet = null; note = null; restyleAll(); refreshStatus(); });
 
 /* ---------- parcel sheet ---------- */
-function closeSheet(){ endEdit(); $('shTitle').style.textTransform = ''; $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
+function closeSheet(){ endEdit(); endProbe(); $('shTitle').style.textTransform = ''; $('sheet').hidden = true; if(selected){ const r = selected; selected = null; if(recs.has(r.key)) r.layer.setStyle(styleFor(r)); } }
 $('shClose').addEventListener('click', closeSheet);
 
 function pick(a, lc, names){
@@ -485,7 +488,7 @@ function show(c, name, v){
 function row(dl, label, value){ if(value === null || value === undefined || String(value).trim() === '') return; dl.append(el('dt', '', label), el('dd', '', String(value))); }
 
 async function select(rec){
-  endEdit(); $('shTitle').style.textTransform = '';
+  endEdit(); endProbe(); $('shTitle').style.textTransform = '';
   const prev = selected; selected = rec;
   if(prev && recs.has(prev.key)) prev.layer.setStyle(styleFor(prev));
   rec.layer.setStyle(styleFor(rec)); rec.layer.bringToFront();
@@ -645,7 +648,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 8';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 9';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
@@ -793,7 +796,56 @@ function drawWindCone(p, step){
   windGroup.addLayer(L.polyline([offsetPt(tip, to + 150, 45), tip, offsetPt(tip, to - 150, 45)], Object.assign({color:'#fff', weight:3}, o)));
 }
 
-/* tools: drop a mark, draw a line */
+/* The wind card: current wind plus the next 12 hours for one spot. getP gives the spot; alive says whether the panel is still open. */
+function buildWindCard(getP, alive){
+  const card = el('div', 'wind'); card.id = 'windCard'; card.append(el('div', 'windsub', 'Checking the wind…'));
+  let steps = null, idx = 0;
+  const paint = () => {
+    const s = steps[idx], to = (s.from + 180) % 360; card.textContent = '';
+    const top = el('div', 'windtop'), ar = el('div', 'windarrow'), txt = el('div'); txt.style.minWidth = '0';
+    ar.innerHTML = arrowSvg(to);
+    txt.append(el('div', 'windbig', s.mph < 1 ? 'Calm, no steady direction' : 'Your wind blows toward the ' + compass(to) + ' at ' + Math.round(s.mph) + ' mph'),
+      el('div', 'windsub', (s.label === 'Now' ? 'Now' : 'At ' + s.label) + ' · out of the ' + compass(s.from) + (s.gust !== null ? ' · gusts ' + Math.round(s.gust) + ' mph' : '') + (s.temp !== null ? ' · ' + Math.round(s.temp) + '°F' : '')));
+    top.append(ar, txt); card.append(top);
+    const row = el('div', 'hours');
+    steps.forEach((hstep, i) => {
+      const b = el('button', 'hr'), a = el('span'); b.type = 'button'; b.setAttribute('aria-pressed', String(i === idx));
+      b.setAttribute('aria-label', hstep.label + ', toward the ' + compass((hstep.from + 180) % 360) + ' at ' + Math.round(hstep.mph) + ' miles per hour');
+      a.innerHTML = arrowSvg((hstep.from + 180) % 360);
+      b.append(el('span', '', hstep.label), a, el('b', '', Math.round(hstep.mph) + ' mph'));
+      b.addEventListener('click', () => { idx = i; const x = row.scrollLeft; paint(); card.querySelector('.hours').scrollLeft = x; });
+      row.append(b);
+    });
+    card.append(row, el('p', 'fine', 'The shaded cone on the map is where your scent carries. Arrows point the way the wind is going, with north up. This is forecast wind for open ground from Open-Meteo, so hills and timber can turn it at the stand.'));
+    drawWindCone(getP(), s);
+  };
+  const p0 = getP();
+  getWind(p0[0], p0[1]).then(got => { if(!alive()) return; steps = got; idx = 0; paint(); },
+    () => { if(!alive()) return; card.textContent = ''; card.append(el('div', 'windsub', 'Could not reach the weather service. Close this panel and try again.')); });
+  return {card, redraw(){ if(steps) drawWindCone(getP(), steps[idx]); }};
+}
+/* Wind button: check the wind at any spot without saving a mark. */
+let probe = null;
+const probeGroup = L.layerGroup().addTo(map);
+function endProbe(){ if(!probe) return; probe = null; probeGroup.clearLayers(); windGroup.clearLayers(); }
+function windAt(p){
+  closeSheet();
+  const me = probe = {p};
+  probeGroup.addLayer(L.circleMarker(p, {renderer:markSvg, pane:'marks', radius:7, color:'#fff', weight:3, fillColor:'#38e1ff', fillOpacity:1, interactive:false}));
+  $('shTitle').textContent = 'Wind here'; $('shSub').textContent = p[0].toFixed(5) + ', ' + p[1].toFixed(5);
+  const body = $('shBody'); body.textContent = '';
+  const f = el('div', 'form'); f.append(buildWindCard(() => p, () => probe === me).card);
+  const acts = el('div', 'acts');
+  const again = el('button', 'btn go', 'Check another spot'); again.type = 'button'; again.addEventListener('click', () => setMode('wind'));
+  const keep = el('button', 'btn', 'Save as a mark'); keep.type = 'button'; keep.addEventListener('click', () => { mode = 'mark'; tap(L.latLng(p[0], p[1])); });
+  acts.append(again, keep); f.append(acts); body.append(f);
+  $('sheet').hidden = false;
+  const pt = map.latLngToContainerPoint(p);
+  if(innerWidth < 820){ const lim = innerHeight * 0.28; if(pt.y > lim) map.panBy([0, pt.y - lim]); }
+  else if(pt.x < 420) map.panBy([pt.x - 520, 0]);
+}
+
+/* tools: drop a mark, draw a line, check the wind */
 let draft = [];
 const draftGroup = L.layerGroup().addTo(map);
 function redrawDraft(){
@@ -803,7 +855,7 @@ function redrawDraft(){
 }
 function paintBar(){
   $('bar').hidden = !mode; if(!mode) return;
-  $('barText').textContent = mode === 'mark' ? 'Tap the map where the mark goes'
+  $('barText').textContent = mode === 'mark' ? 'Tap the map where the mark goes' : mode === 'wind' ? 'Tap the map to check the wind there'
     : !draft.length ? 'Tap the map to start' : draft.length === 1 ? 'Tap the next point' : fmtDist(lineLen(draft)) + (draft.length > 2 ? ' · ' + fmtAcres(draft) + ' if closed' : '');
   $('barUndo').hidden = !(mode === 'draw' && draft.length);
   $('barDone').hidden = !(mode === 'draw' && draft.length > 1);
@@ -812,7 +864,7 @@ function paintBar(){
 function setMode(m){
   if(m){ closeSheet(); $('results').hidden = true; }
   mode = m; draft = []; redrawDraft();
-  $('markBtn').setAttribute('aria-pressed', String(m === 'mark')); $('drawBtn').setAttribute('aria-pressed', String(m === 'draw'));
+  $('markBtn').setAttribute('aria-pressed', String(m === 'mark')); $('drawBtn').setAttribute('aria-pressed', String(m === 'draw')); $('windBtn').setAttribute('aria-pressed', String(m === 'wind'));
   $('map').classList.toggle('aim', !!m);
   if(m) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
   paintBar(); refreshStatus();
@@ -824,9 +876,11 @@ function tap(ll){
     const m = {id:newId(), type:'pt', pts:[p], name:'', kind: KINDS.includes(k) ? k : KINDS[0], color:okColor(store.get('fl.color', COLORS[0])), notes:'', closed:false};
     marks.push(m); saveMarks(); setMode(null); editMark(m, true);
   } else if(mode === 'draw'){ draft.push(p); redrawDraft(); paintBar(); }
+  else if(mode === 'wind'){ setMode(null); windAt(p); }
 }
 $('markBtn').addEventListener('click', () => setMode(mode === 'mark' ? null : 'mark'));
 $('drawBtn').addEventListener('click', () => setMode(mode === 'draw' ? null : 'draw'));
+$('windBtn').addEventListener('click', () => setMode(mode === 'wind' ? null : 'wind'));
 $('barCancel').addEventListener('click', () => setMode(null));
 $('barUndo').addEventListener('click', () => { draft.pop(); redrawDraft(); paintBar(); });
 function finishDraft(closed){
@@ -841,9 +895,9 @@ document.addEventListener('keydown', e => { if(e.key === 'Escape' && mode) setMo
 function editMark(m, isNew){
   closeSheet(); editing = m; drawMark(m);
   const isPt = m.type === 'pt';
-  let windSteps = null, windIdx = 0;
+  let windUi = null;
   const sub = () => {
-    if(isPt && windSteps) drawWindCone(m.pts[0], windSteps[windIdx]);
+    if(windUi) windUi.redraw();
     $('shTitle').textContent = (isNew ? 'New ' : '') + (isPt ? 'mark' : m.closed ? 'area' : 'line');
     $('shTitle').style.textTransform = 'capitalize';
     $('shSub').textContent = isPt ? m.pts[0][0].toFixed(5) + ', ' + m.pts[0][1].toFixed(5) : markMeasure(m);
@@ -861,30 +915,7 @@ function editMark(m, isNew){
     cb.addEventListener('change', () => { m.closed = cb.checked; say(); changed(); });
     say(); lab.append(cb, txt); f.append(lab);
   }
-  if(isPt){
-    const card = el('div', 'wind'); card.id = 'windCard'; card.append(el('div', 'windsub', 'Checking the wind…')); f.append(card);
-    const paintWind = () => {
-      const s = windSteps[windIdx], to = (s.from + 180) % 360; card.textContent = '';
-      const top = el('div', 'windtop'), ar = el('div', 'windarrow'), txt = el('div'); txt.style.minWidth = '0';
-      ar.innerHTML = arrowSvg(to);
-      txt.append(el('div', 'windbig', s.mph < 1 ? 'Calm, no steady direction' : 'Your wind blows toward the ' + compass(to) + ' at ' + Math.round(s.mph) + ' mph'),
-        el('div', 'windsub', (s.label === 'Now' ? 'Now' : 'At ' + s.label) + ' · out of the ' + compass(s.from) + (s.gust !== null ? ' · gusts ' + Math.round(s.gust) + ' mph' : '') + (s.temp !== null ? ' · ' + Math.round(s.temp) + '°F' : '')));
-      top.append(ar, txt); card.append(top);
-      const row = el('div', 'hours');
-      windSteps.forEach((hstep, i) => {
-        const b = el('button', 'hr'), a = el('span'); b.type = 'button'; b.setAttribute('aria-pressed', String(i === windIdx));
-        b.setAttribute('aria-label', hstep.label + ', toward the ' + compass((hstep.from + 180) % 360) + ' at ' + Math.round(hstep.mph) + ' miles per hour');
-        a.innerHTML = arrowSvg((hstep.from + 180) % 360);
-        b.append(el('span', '', hstep.label), a, el('b', '', Math.round(hstep.mph) + ' mph'));
-        b.addEventListener('click', () => { windIdx = i; const x = row.scrollLeft; paintWind(); card.querySelector('.hours').scrollLeft = x; });
-        row.append(b);
-      });
-      card.append(row, el('p', 'fine', 'The shaded cone on the map is where your scent carries. Arrows point the way the wind is going, with north up. This is forecast wind for open ground from Open-Meteo, so hills and timber can turn it at the stand.'));
-      drawWindCone(m.pts[0], s);
-    };
-    getWind(m.pts[0][0], m.pts[0][1]).then(steps => { if(editing !== m) return; windSteps = steps; windIdx = 0; paintWind(); },
-      () => { if(editing !== m) return; card.textContent = ''; card.append(el('div', 'windsub', 'Could not reach the weather service. Close this mark and open it again to retry.')); });
-  }
+  if(isPt){ windUi = buildWindCard(() => m.pts[0], () => editing === m); f.append(windUi.card); }
   const nameL = el('label', '', 'Name'); nameL.htmlFor = 'mkName';
   const name = el('input'); name.id = 'mkName'; name.type = 'text'; name.maxLength = 60; name.autocomplete = 'off';
   name.value = m.name; name.placeholder = isPt ? m.kind : 'Fence, trail, food plot…';
