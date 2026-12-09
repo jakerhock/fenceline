@@ -180,6 +180,8 @@ const fmtUsd = v => { const n = Number(v); return isFinite(n) && n > 0 ? n.toLoc
 const counties = REGISTRY.map(r => ({slug:r[0], name:r[1], url:r[2], idHint:r[3], addrHint:r[4], bbox:r[5], fallback:!!r[6]}));
 for(const u of store.get('fl.custom', [])) counties.push({slug:'custom:' + u, name:'Added layer', url:u, custom:true});
 const bySlug = s => counties.find(c => c.slug === s);
+/* Vanderburgh has its own layer with owners, so leave it out of the statewide Indiana map. */
+{ const st = bySlug('in_state'); if(st) st.where = "county_fips <> '18163'"; }
 
 async function fetchJSON(url){
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
@@ -326,7 +328,7 @@ async function loadCell(t){
   const out = [...new Set([c.oid, c.id, c.owner, c.acres].filter(Boolean))].join(',');
   const env = [x2lon(t.x), y2lat(t.y + 1), x2lon(t.x + 1), y2lat(t.y)].map(v => v.toFixed(6)).join(',');
   for(let off = 0, pages = 0; pages < 8; pages++){
-    const qs = new URLSearchParams({where:'1=1', geometry:env, geometryType:'esriGeometryEnvelope', inSR:'4326',
+    const qs = new URLSearchParams({where:c.where || '1=1', geometry:env, geometryType:'esriGeometryEnvelope', inSR:'4326',
       spatialRel:'esriSpatialRelIntersects', outFields:out, outSR:'4326', geometryPrecision:'6',
       resultOffset:String(off), resultRecordCount:String(c.page), f:'geojson'});
     const j = await fetchJSON(c.url + '/query?' + qs);
@@ -348,10 +350,15 @@ function loadView(){
   if(z < MIN_Z - 1){ if(map.hasLayer(parcelGroup)) map.removeLayer(parcelGroup); }
   else if(!map.hasLayer(parcelGroup)) map.addLayer(parcelGroup);
   if(z < MIN_Z){ queue.forEach(t => done.delete(t.key)); queue.length = 0; refreshStatus(); drawLabels(); return; }
-  if(recs.size > MAX_PARCELS){          // keep memory in check on long sessions
-    parcelGroup.clearLayers(); recs.clear(); done.clear(); selected = null; ownerSet = null; closeSheet();
-  }
   const b = map.getBounds();
+  if(recs.size > MAX_PARCELS){          // keep memory in check: drop parcels well outside the view
+    const keep = b.pad(0.5);
+    for(const r of [...recs.values()]){
+      if(r === selected || (ownerSet && ownerSet.has(r.key)) || keep.intersects(r.bounds)) continue;
+      parcelGroup.removeLayer(r.layer); recs.delete(r.key);
+    }
+    done.clear();
+  }
   const x0 = lon2x(b.getWest()), x1 = lon2x(b.getEast()), y0 = lat2y(b.getNorth()), y1 = lat2y(b.getSouth());
   for(let i = queue.length - 1; i >= 0; i--){   // drop queued cells that scrolled out of view
     const t = queue[i]; if(t.x < x0 || t.x > x1 || t.y < y0 || t.y > y1){ done.delete(t.key); queue.splice(i, 1); }
@@ -539,7 +546,7 @@ $('searchForm').addEventListener('submit', async e => {
     try{
       const c = await getMeta(t);
       const cols = [c.owner, c.id, c.addr].filter(Boolean); if(!cols.length) return;
-      const qs = new URLSearchParams({where:cols.map(f => 'UPPER(' + f + ') LIKE ' + like).join(' OR '),
+      const qs = new URLSearchParams({where:(c.where ? '(' + c.where + ') AND ' : '') + '(' + cols.map(f => 'UPPER(' + f + ') LIKE ' + like).join(' OR ') + ')',
         outFields:[...new Set([c.oid, c.id, c.owner, c.acres, c.addr].filter(Boolean))].join(','),
         outSR:'4326', geometryPrecision:'6', resultRecordCount:'40', f:'geojson'});
       const j = await fetchJSON(c.url + '/query?' + qs);
@@ -581,7 +588,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Parcel layers'; $('shSub').textContent = REGISTRY.length + ' built in across Illinois, Indiana and Kentucky';
+  $('shTitle').textContent = 'Parcel layers'; $('shSub').textContent = REGISTRY.length + ' built in across Illinois, Indiana and Kentucky · version 3';
   const body = $('shBody'); body.textContent = '';
   const wrap = el('div', 'layers');
   wrap.append(el('p', 'fine', 'Counties load on their own as you move the map. To cover somewhere else, paste the address of a public ArcGIS parcel layer. It ends in /FeatureServer/0 or /MapServer/0.'));
