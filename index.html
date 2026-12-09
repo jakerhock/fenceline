@@ -185,7 +185,7 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 </div>
 
 <div class="dock">
-<div class="bar" id="trackBar" hidden><span id="trackText"></span><button type="button" class="btn" id="trackMark" hidden>Mark here</button><button type="button" class="btn" id="trackCenter" hidden>Recenter</button><button type="button" class="btn go" id="trackStop">Stop and save</button></div>
+<div class="bar" id="trackBar" hidden><span id="trackText"></span><button type="button" class="btn" id="trackMark" hidden>Mark here</button><button type="button" class="btn" id="trackCenter" hidden>Recenter</button><button type="button" class="btn" id="trackRestart">Restart</button><button type="button" class="btn go" id="trackStop">Stop and save</button></div>
 <div class="pill" id="pill" hidden><div class="spin" id="spin" hidden></div><span id="pillText"></span><button type="button" id="pillX" hidden>Clear</button></div>
 <div class="bar" id="bar" hidden><span id="barText"></span><button type="button" class="btn" id="barUndo" hidden>Undo</button><button type="button" class="btn go" id="barDone" hidden>Finish line</button><button type="button" class="btn go" id="barClose" hidden>Close shape</button><button type="button" class="btn" id="barCancel">Cancel</button></div>
 </div>
@@ -634,7 +634,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 6';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 7';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
@@ -970,7 +970,7 @@ function startTrack(){
 }
 function stopTrack(keep){
   if(!track) return;
-  const t = track; track = null;
+  const t = track; track = null; disarmRestart();
   try{ navigator.geolocation.clearWatch(t.watch); }catch(e){}
   clearInterval(t.timer); map.removeLayer(t.line); map.removeLayer(t.dot);
   try{ if(t.lock) t.lock.release(); }catch(e){}
@@ -983,6 +983,23 @@ function stopTrack(keep){
 }
 $('trackBtn').addEventListener('click', () => { if(track) stopTrack(true); else startTrack(); });
 $('trackStop').addEventListener('click', () => stopTrack(true));
+/* Restart: throw away the line so far and begin again from where you stand. Two taps, so a stray touch cannot wipe a walk. */
+let restartArmed = 0;
+function disarmRestart(){ clearTimeout(restartArmed); restartArmed = 0; const b = $('trackRestart'); b.textContent = 'Restart'; b.style.borderColor = ''; b.style.color = ''; }
+$('trackRestart').addEventListener('click', () => {
+  if(!track) return;
+  const b = $('trackRestart');
+  if(!restartArmed && track.pts.length > 1){
+    b.textContent = 'Tap again to restart'; b.style.borderColor = 'var(--danger)'; b.style.color = 'var(--danger)';
+    restartArmed = setTimeout(disarmRestart, 4000); return;
+  }
+  disarmRestart();
+  track.pts = track.last ? [track.last] : []; track.dist = 0; track.step = 4; track.started = Date.now(); track.follow = true;
+  track.line.setLatLngs(track.pts);
+  try{ localStorage.removeItem('fl.track'); }catch(e){}
+  if(track.last) map.panTo(track.last);
+  paintTrack();
+});
 $('trackCenter').addEventListener('click', () => { if(track && track.last){ track.follow = true; map.panTo(track.last); paintTrack(); } });
 $('trackMark').addEventListener('click', () => { if(track && track.last){ mode = 'mark'; tap(L.latLng(track.last[0], track.last[1])); } });
 map.on('dragstart', () => { if(track && track.follow){ track.follow = false; paintTrack(); } });
