@@ -55,6 +55,8 @@ button{cursor:pointer}
 .seg{display:inline-flex;align-self:flex-start;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:3px;box-shadow:0 4px 18px #0007}
 .seg button{border:0;background:transparent;padding:7px 11px;border-radius:7px;color:var(--ink-2);font-weight:600;font-size:13px}
 .seg button[aria-pressed="true"]{background:var(--stake);color:#22140a}
+.photo{align-self:flex-start;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:7px 11px;font-size:12.5px;font-weight:600;color:var(--ink-2);box-shadow:0 4px 18px #0007}
+.photo b{color:var(--ink);font-weight:700}
 
 /* ---------- right-hand tools ---------- */
 .tools{position:absolute;z-index:1000;top:calc(10px + var(--sat));right:calc(10px + var(--sar));display:flex;flex-direction:column;gap:8px}
@@ -174,6 +176,7 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
     <button type="button" data-base="road">Road</button>
     <button type="button" data-base="topo">Topo</button>
   </div>
+  <button class="photo" id="photoBtn" type="button" hidden></button>
 </div>
 
 <div class="tools">
@@ -294,7 +297,33 @@ const bases = {
 bases.hybrid = [bases.sat[0],
   L.tileLayer(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:21}),
   L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:21})];
+/* Second photo source for when Esri's picture is cloudy or stale: USDA/USGS aerial photos, flown by airplane on clear days.
+   Fast pre-cut tiles to zoom 16, then full-detail images cut on request. */
+const R3857 = 20037508.342789244;
+const UsgsPhoto = L.TileLayer.extend({
+  getTileUrl(c){
+    if(c.z <= 16) return 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/' + c.z + '/' + c.y + '/' + c.x;
+    const s = 2 * R3857 / 2 ** c.z, b = [c.x * s - R3857, R3857 - (c.y + 1) * s, (c.x + 1) * s - R3857, R3857 - c.y * s].map(v => v.toFixed(2)).join(',');
+    return 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?bbox=' + b + '&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image';
+  }
+});
+const esriPhoto = bases.sat[0];
+const usgsPhoto = new UsgsPhoto('', {maxNativeZoom:18, maxZoom:21, attribution:'Aerial photos: USDA NAIP, USGS The National Map'});
+let photo = store.get('fl.photo', 'esri') === 'usgs' ? 'usgs' : 'esri';
+if(photo === 'usgs') bases.sat[0] = bases.hybrid[0] = usgsPhoto;
 let base = null;
+function paintPhoto(){
+  const b = $('photoBtn'); b.hidden = !(base === 'sat' || base === 'hybrid'); b.textContent = '';
+  b.append('Photos: ', el('b', '', photo === 'usgs' ? 'USGS aerial' : 'Esri satellite'), ' · switch to ' + (photo === 'usgs' ? 'Esri' : 'USGS'));
+}
+function setPhoto(src){
+  const on = base; if(on) for(const l of bases[on]) map.removeLayer(l);
+  photo = src === 'usgs' ? 'usgs' : 'esri'; bases.sat[0] = bases.hybrid[0] = photo === 'usgs' ? usgsPhoto : esriPhoto;
+  store.set('fl.photo', photo);
+  if(on) for(const l of bases[on]) l.addTo(map);
+  paintPhoto();
+}
+$('photoBtn').addEventListener('click', () => setPhoto(photo === 'usgs' ? 'esri' : 'usgs'));
 function setBase(name){
   if(!bases[name]) name = 'hybrid';
   if(base) for(const l of bases[base]) map.removeLayer(l);
@@ -303,6 +332,7 @@ function setBase(name){
   $('map').classList.toggle('light', name === 'road' || name === 'topo');
   document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.base === name)));
   store.set('fl.base', name);
+  paintPhoto();
   restyleAll();
 }
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setBase(b.dataset.base)));
@@ -648,7 +678,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 9';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 10';
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
