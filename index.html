@@ -674,7 +674,8 @@ async function select(rec){
     }
     det.append(all); body.append(det);
   } else body.append(el('p', 'fine', 'The full record did not load. Tap the parcel again to retry.'));
-  if(!c.owner) body.append(el('p', 'fine', 'This public layer carries no owner names, so only the line, parcel number and address show here.'));
+  if(rec.extraFile && rec.owner) body.append(el('p', 'fine', 'The owner name and mailing address come from the county\'s own parcel file (Jan 2, 2024), so a sale since then will not show yet.'));
+  else if(!c.owner) body.append(el('p', 'fine', 'This public layer carries no owner names, so only the line, parcel number and address show here.'));
   body.append(el('p', 'fine', 'Source: the public tax-parcel layer for ' + c.name + (typeof c.edited === 'number' ? ', last updated ' + new Date(c.edited).toLocaleDateString(undefined, {month:'long', year:'numeric'}) : '') + '. Tax-map lines can sit several feet off a surveyed line.'));
 }
 const fitOpts = () => ({maxZoom:18, padding:[40, 40], paddingBottomRight: innerWidth < 820 ? [40, Math.round(innerHeight * 0.5)] : [40, 40]});
