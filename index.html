@@ -224,6 +224,7 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
+const APP_VERSION = 19;   // bump this and version.json together on every release
 "use strict";
 /* Built-in parcel layers: public ArcGIS layers for Illinois, Indiana, Kentucky and Wyoming.
    Row: [slug, name, layer URL, parcel-number field, site-address field, [south, west, north, east], fallback?, owner field?, acres field?]
@@ -253,7 +254,7 @@ const bySlug = s => counties.find(c => c.slug === s);
 { const st = bySlug('in_state'); if(st) st.where = "county_fips NOT IN ('18163','18083','18129','18029','18031','18035','18055','18073','18089','18093','18105','18119','18127','18133','18145','18153')"; if(st) st.extraOut = ['county_fips', 'state_parcel_id']; }
 /* Owner lists kept with the app, for counties whose map layer has no owner names. Keyed by the state's 18-digit parcel number.
    Loaded only when one of that county's parcels is on screen. */
-const OWNER_FILES = {'18051': {url:'data/gibson-in-owners.json', label:'Gibson County parcel file, Jan 2, 2024'}};
+const OWNER_FILES = {'18051': {url:'data/gibson-in-owners.json?v=' + APP_VERSION, label:'Gibson County parcel file, Jan 2, 2024'}};
 function applyOwnerFile(rec, p){
   const f = OWNER_FILES[p.county_fips]; if(!f || !p.state_parcel_id) return;
   rec.extraPin = String(p.state_parcel_id).replace(/\D/g, ''); rec.extraFile = f;
@@ -265,6 +266,22 @@ function fillOwner(rec){
   const v = rec.extraFile.data[rec.extraPin]; if(!v) return;
   rec.owner = v[0]; if(v[1] && !rec.acres) rec.acres = v[1]; rec.mail = v[2] || '';
 }
+
+/* Every phone picks up a new version on its own: the app checks version.json (never cached) when it opens,
+   when it comes back to the screen, and every half hour, and reloads itself if a newer one is out. */
+async function checkForUpdate(){
+  try{
+    const r = await fetch('version.json?t=' + Date.now(), {cache:'no-store'}); if(!r.ok) return;
+    const v = +(await r.json()).version;
+    if(v > APP_VERSION && sessionStorage.getItem('fl.reloadedFor') !== String(v)){
+      sessionStorage.setItem('fl.reloadedFor', String(v));
+      location.replace(location.pathname + '?v=' + v + location.hash);
+    }
+  }catch(e){}
+}
+checkForUpdate();
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') checkForUpdate(); });
+setInterval(checkForUpdate, 30 * 60 * 1000);
 
 async function fetchJSON(url){
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 30000);
@@ -763,7 +780,7 @@ map.on('locationerror', () => {
 /* ---------- layers panel ---------- */
 $('layBtn').addEventListener('click', () => {
   closeSheet();
-  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version 18';
+  $('shTitle').textContent = 'Marks and layers'; $('shSub').textContent = marks.length + (marks.length === 1 ? ' mark' : ' marks') + ' · ' + REGISTRY.length + ' parcel layers · version ' + APP_VERSION;
   const body = $('shBody'); body.textContent = '';
   body.append(marksPanel());
   const wrap = el('div', 'layers');
