@@ -224,7 +224,7 @@ summary{cursor:pointer;color:var(--ink-2);padding:6px 0}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-const APP_VERSION = 19;   // bump this and version.json together on every release
+const APP_VERSION = 20;   // bump this and version.json together on every release
 "use strict";
 /* Built-in parcel layers: public ArcGIS layers for Illinois, Indiana, Kentucky and Wyoming.
    Row: [slug, name, layer URL, parcel-number field, site-address field, [south, west, north, east], fallback?, owner field?, acres field?]
@@ -254,7 +254,8 @@ const bySlug = s => counties.find(c => c.slug === s);
 { const st = bySlug('in_state'); if(st) st.where = "county_fips NOT IN ('18163','18083','18129','18029','18031','18035','18055','18073','18089','18093','18105','18119','18127','18133','18145','18153')"; if(st) st.extraOut = ['county_fips', 'state_parcel_id']; }
 /* Owner lists kept with the app, for counties whose map layer has no owner names. Keyed by the state's 18-digit parcel number.
    Loaded only when one of that county's parcels is on screen. */
-const OWNER_FILES = {'18051': {url:'data/gibson-in-owners.json?v=' + APP_VERSION, label:'Gibson County parcel file, Jan 2, 2024'}};
+const OWNER_FILES = {'18051': {url:'data/gibson-in-owners.json?v=' + APP_VERSION, label:'Gibson County parcel file, Jan 2, 2024', when:'Jan 2, 2024'},
+  '18173': {url:'data/warrick-in-owners.json?v=' + APP_VERSION, label:'Indiana state property file (Warrick County assessor, 2025 pay 2026)', when:'Sept 2025'}};
 function applyOwnerFile(rec, p){
   const f = OWNER_FILES[p.county_fips]; if(!f || !p.state_parcel_id) return;
   rec.extraPin = String(p.state_parcel_id).replace(/\D/g, ''); rec.extraFile = f;
@@ -691,7 +692,7 @@ async function select(rec){
     }
     det.append(all); body.append(det);
   } else body.append(el('p', 'fine', 'The full record did not load. Tap the parcel again to retry.'));
-  if(rec.extraFile && rec.owner) body.append(el('p', 'fine', 'The owner name and mailing address come from the county\'s own parcel file (Jan 2, 2024), so a sale since then will not show yet.'));
+  if(rec.extraFile && rec.owner) body.append(el('p', 'fine', 'The owner name and mailing address come from ' + (rec.extraFile.label.startsWith('Indiana') ? 'the county assessor\'s yearly file to the state' : 'the county\'s own parcel file') + ' (' + rec.extraFile.when + '), so a sale since then will not show yet.'));
   else if(!c.owner) body.append(el('p', 'fine', 'This public layer carries no owner names, so only the line, parcel number and address show here.'));
   body.append(el('p', 'fine', 'Source: the public tax-parcel layer for ' + c.name + (typeof c.edited === 'number' ? ', last updated ' + new Date(c.edited).toLocaleDateString(undefined, {month:'long', year:'numeric'}) : '') + '. Tax-map lines can sit several feet off a surveyed line.'));
 }
