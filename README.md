@@ -25,7 +25,7 @@ Marks, lines and tracks are saved on the device, not in an account. Use the back
 
 | Area | Property lines | Owner names |
 |---|---|---|
-| Illinois | 55 counties, including Wabash, Edwards, Lawrence and White | Many, including Wabash and Lawrence |
+| Illinois | 56 counties, including Wabash, Edwards, Lawrence, White and Madison (Edwardsville) | Many, including Wabash and Lawrence |
 | Indiana | Statewide | 18 counties, including Vanderburgh, Posey, Knox, Sullivan, Gibson and Warrick (Gibson from the county's Jan 2, 2024 parcel file; Warrick from the state DLGF 2025-pay-2026 real property file; both kept in `data/`) |
 | Kentucky | 29 counties | Few |
 | Wyoming | Statewide | Statewide |
